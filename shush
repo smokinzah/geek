@@ -1,0 +1,4860 @@
+--V1.33 Enhanced - Farming, Pickup & Packet Safety
+-- Load library
+local Library = loadstring(game:HttpGet("https://raw.githubusercontent.com/Scripting137/Nevox/refs/heads/main/Ui"))()
+
+local Window = Library:Window({
+    Name = "Nevox - Madness.idk",
+    SubName = "Booga Booga Reborn",
+    Logo = "120959262762131"
+})
+
+-- =============================================
+-- SERVICES
+-- =============================================
+local rs = game:GetService("ReplicatedStorage")
+local packets = require(rs.Modules.util.packets)
+local plr = game.Players.LocalPlayer
+local char = plr.Character or plr.CharacterAdded:Wait()
+local root = char:WaitForChild("HumanoidRootPart")
+local hum = char:WaitForChild("Humanoid")
+local runs = game:GetService("RunService")
+local RunService = game:GetService("RunService")
+local uis = game:GetService("UserInputService")
+local tspmo = game:GetService("TweenService")
+local pathService = game:GetService("PathfindingService")
+local players = game.Players
+local TeleportService = game:GetService("TeleportService")
+local camera = workspace.CurrentCamera
+local HttpService = game:GetService("HttpService")
+local VirtualUser = game:GetService("VirtualUser")
+
+-- =============================================
+-- OPTIMIZED CACHING SYSTEM
+-- =============================================
+local cache = {
+    ItemsFolder = nil,
+    ResourcesFolder = nil,
+    CrittersFolder = nil,
+    DeployablesFolder = nil,
+    MoundsFolder = nil,
+    RubbleFolder = nil,
+    PlayersFolder = nil,
+    LastCacheUpdate = 0,
+    
+    -- Resource tracking
+    LastResourceScan = 0,
+    CachedResources = {},
+    LastCritterScan = 0,
+    CachedCritters = {},
+    LastMoundScan = 0,
+    CachedMounds = {},
+    LastRubbleScan = 0,
+    CachedRubble = {},
+    
+    -- Item tracking
+    LastItemScan = 0,
+    CachedItems = {}
+}
+
+local function updateCache()
+    local now = tick()
+    if now - cache.LastCacheUpdate > 1.5 then -- Update cache every 1.5 seconds
+        cache.ItemsFolder = workspace:FindFirstChild("Items")
+        cache.ResourcesFolder = workspace:FindFirstChild("Resources")
+        cache.CrittersFolder = workspace:FindFirstChild("Critters")
+        cache.DeployablesFolder = workspace:FindFirstChild("Deployables")
+        cache.MoundsFolder = workspace:FindFirstChild("Mounds")
+        cache.RubbleFolder = workspace:FindFirstChild("Rubble")
+        cache.PlayersFolder = workspace:FindFirstChild("Players")
+        cache.LastCacheUpdate = now
+    end
+end
+
+-- =============================================
+-- VARIABLES TABLES
+-- =============================================
+local Vars = {
+    -- Gate/Hut
+    gateToggleEnabled = false,
+    hutToggle = false,
+    removedGateDoors = {},
+    hiddenDoors = {},
+    
+    -- Free Cam
+    freeCamEnabled = false,
+    freeCamSpeed = 1,
+    sensitivity = 0.5,
+    rotX = 0,
+    rotY = 0,
+    
+    -- Bloodfruit Tracker
+    webhookUrl = "",
+    logToggle = false,
+    lastSentCount = 0,
+    
+    -- Farming (Optimized)
+    plantToggle = false,
+    plantRange = 20,
+    selectedFruit = "Bloodfruit",
+    harvestToggle = false,
+    harvestRange = 20,
+    tweenPlantBoxEnabled = false,
+    tweenBushEnabled = false,
+    tweenRange = 250,
+    currentTween = nil,
+    tweenSpeed = 15,
+    
+    -- Player Stats
+    originalValues = {
+        WalkSpeed = hum.WalkSpeed,
+        JumpPower = hum.JumpPower,
+        HipHeight = hum.HipHeight,
+        MaxSlopeAngle = hum.MaxSlopeAngle
+    },
+    walkSpeedValue = 16,
+    jumpPowerValue = 50,
+    hipHeightValue = 2,
+    canDoubleJump = false,
+    hasDoubleJumped = false,
+    doubleJumpConnections = {},
+    walkConn = nil,
+    jumpConn = nil,
+    hipConn = nil,
+    slopeConn = nil,
+    
+    -- Combat
+    killAuraEnabled = false,
+    killAuraRange = 20,
+    killAuraCooldown = 0.1,
+    
+    -- Auras (OPTIMIZED)
+    resourceAuraEnabled = false,
+    resourceRange = 20,
+    critterAuraEnabled = false,
+    critterRange = 20,
+    deployableAuraEnabled = false,
+    deployableRange = 20,
+    rubbleAuraEnabled = false,
+    rubbleRange = 20,
+    
+    -- Auto Heal/Eat
+    autoHealEnabled = false,
+    autoEatEnabled = false,
+    autoHealFruit = "Bloodfruit",
+    autoEatFruit = "Coconut",
+    autoHealThreshold = 90,
+    autoEatThreshold = 90,
+    autoEatCPS = 20,
+    healClickDelay = 0.001,
+    healSpeedCPS = 240,
+    
+    -- Pickup (OPTIMIZED)
+    autoPickupEnabled = false,
+    pickupRange = 35,
+    selectedItems = {},
+    PickAllMode = false,
+    chestPickupEnabled = false,
+    customPickupEnabled = false,
+    customPickupText = "",
+    
+    -- Drop
+    autoDropEnabled = false,
+    dropItem = "All",
+    autoDropCustomEnabled = false,
+    customDropItem = "Bloodfruit",
+    
+    -- Store
+    essenceToggle = false,
+    magToggle = false,
+    rawMeatToggle = false,
+    icePickupToggle = false,
+    
+    -- Enhanced ESP
+    espEnabled = false,
+    espShowHP = true,
+    espShowArmor = true,
+    espShowWeapon = true,
+    espMaxDistance = 2500,
+    espTeamColor = true,
+    espArmorMode = "All",
+    espCustomArmorText = "",
+    
+    WorldESP = {
+        Items = {Enabled = false, Range = 500, Filter = {}, All = false},
+        Critters = {Enabled = false, Range = 1000, Filter = {}, All = false},
+        Resources = {Enabled = false, Range = 5000, Filter = {}, All = false, Gods = false}
+    },
+    
+    MeteorESP = {
+        Enabled = false,
+        Type = "All",
+        MaxDistance = 5000
+    },
+    
+    -- Gold Farm
+    goldFarmEnabled = false,
+    goldTweenSpeed = 16,
+    activeGoldTween = nil,
+    lastSwingTime = 0,
+    swingCooldown = 0,
+    
+    goldFarmPoints = {
+        Vector3.new(919.709473, -1.70447397, -1386.4801),
+        Vector3.new(964.321838, -1.70501852, -1390.86047),
+        Vector3.new(946.033447, -1.6049993, -1433.10083),
+        Vector3.new(913.156494, -1.6049993, -1418.36414)
+    },
+    
+    -- Crystal Farm
+    crystalFarmEnabled = false,
+    crystalTweenSpeed = 16,
+    crystalFarmPoints = {
+        Vector3.new(-468.498779, 149.102753, -621.98468),
+        Vector3.new(-352.560669, 150.803528, -618.723816),
+        Vector3.new(-319.010712, 149.15567, -789.450073),
+        Vector3.new(-210.565292, 149.378876, -728.793945)
+    },
+    
+    -- Queen Ant
+    queenAntEnabled = false,
+    queenServantEnabled = false,
+    queenAntCooldown = 0,
+    
+    -- Plant Box
+    plantBoxToggle = false,
+    campfireToggle = false,
+    
+    -- Attached Items
+    attachedItems = {},
+    
+    -- Chest Storage
+    chestItems = {},
+    
+    -- Chest Lid Remover
+    removeLids = false,
+    lidStorage = {},
+    
+    -- Optimization timers
+    lastPickupScan = 0,
+    lastResourceScan = 0,
+    lastFarmingUpdate = 0,
+    lastAuraUpdate = 0,
+    lastESPUpdate = 0,
+    
+    -- Other
+    IS_MOBILE = uis.TouchEnabled,
+    PlaceEvent = rs:FindFirstChild("PlaceStructure", true) or (rs:FindFirstChild("Events") and rs.Events:FindFirstChild("PlaceStructure"))
+}
+
+-- =============================================
+-- NEW MISC 2 VARIABLES
+-- =============================================
+local Misc2Vars = {
+    -- Auto Coin Press
+    autoCoinPressEnabled = false,
+    coinPressRange = 20,
+    coinPressSpeed = 0,
+    lastCoinPressTime = 0,
+    
+    -- Auto Buy
+    autoBuyEnabled = false,
+    buySpeed = 0,
+    selectedBuyItem = "Bloodfruit",
+    customBuyItem = "",
+    useCustomBuyItem = false,
+    lastBuyTime = 0,
+    
+    -- Auto Craft
+    autoCraftEnabled = false,
+    craftSpeed = 0,
+    selectedCraftItem = "Bloodfruit",
+    customCraftItem = "",
+    useCustomCraftItem = false,
+    lastCraftTime = 0,
+    
+    -- Packet safety - REMOVED COOLDOWNS
+    lastPacketSend = 0,
+    packetCooldown = 0,
+    
+    -- Item ID cache
+    itemIdCache = {}
+}
+local fruitToItemId = {
+    Bloodfruit = 94,
+    Bluefruit = 377,
+    Lemon = 99,
+    Coconut = 1,
+    Jelly = 604,
+    Banana = 606,
+    Orange = 602,
+    Berry = 35,
+    Oddberry = 32,
+    Strangefruit = 302,
+    Strawberry = 282,
+    Sunfruit = 128,
+    Pumpkin = 80,
+    ["Prickly Pear"] = 378,
+    Apple = 243,
+    Barley = 247,
+    Cloudberry = 101,
+    Carrot = 147,
+    ["Snow Berry"] = 490,
+    Cloudfruit = 514
+}
+
+-- =============================================
+-- BYPASS FUNCTION
+-- =============================================
+local function ApplyByteNetBypass()
+    local ByteNetProcess = nil
+    for _, m in pairs(getloadedmodules()) do
+        if m.Name == "client" and m.Parent and m.Parent.Name == "process" then
+            ByteNetProcess = require(m)
+            break
+        end
+    end
+
+    if not ByteNetProcess then return end
+
+    local targets = {ByteNetProcess.sendReliable, ByteNetProcess.sendUnreliable}
+    
+    for _, func in ipairs(targets) do
+        local upvals = debug.getupvalues(func)
+        for i, v in pairs(upvals) do
+            if rawequal(v, debug.info) then
+                debug.setupvalue(func, i, function(lvl, info)
+                    if info == "s" then
+                        return "game.ReplicatedStorage.Modules.ByteNet.process.client"
+                    end
+                    return debug.info(lvl, info)
+                end)
+            end
+        end
+    end
+end
+
+ApplyByteNetBypass()
+
+-- =============================================
+-- PACKET FUNCTIONS WITHOUT COOLDOWNS
+-- =============================================
+local function sendPacket(packetName, data)
+    if not packets or not packets[packetName] then
+        return false
+    end
+    
+    local success, err = pcall(function()
+        if type(packets[packetName]) == "function" then
+            packets[packetName](data)
+        elseif packets[packetName].send then
+            packets[packetName].send(data)
+        end
+    end)
+    
+    return success
+end
+
+-- =============================================
+-- ITEM ID RESOLUTION
+-- =============================================
+local function getItemId(itemName)
+    -- Check cache first
+    if Misc2Vars.itemIdCache[itemName] then
+        return Misc2Vars.itemIdCache[itemName]
+    end
+    
+    -- Get the ItemIDS module
+    local success, ItemIDS = pcall(function()
+        return require(game:GetService("ReplicatedStorage").Modules.ItemIDS)
+    end)
+    
+    if not success or not ItemIDS then
+        return nil
+    end
+    
+    -- Search through ItemIDS table
+    for id, data in pairs(ItemIDS) do
+        local itemDataName = ""
+        
+        if type(data) == "string" then
+            itemDataName = data
+        elseif type(data) == "table" and data.Name then
+            itemDataName = data.Name
+        end
+        
+        if itemDataName and string.lower(itemDataName) == string.lower(itemName) then
+            Misc2Vars.itemIdCache[itemName] = id
+            return id
+        end
+    end
+    
+    return nil
+end
+
+-- =============================================
+-- CORE FUNCTIONS (UPDATED WITHOUT COOLDOWNS)
+-- =============================================
+local function IsEnemy(target)
+    if not target or target == plr then return false end
+    if plr.Neutral then return true end
+    if plr.Team ~= target.Team then return true end
+    return false
+end
+
+local function placeStructure(name, pos, yRot)
+    local data = {
+        ["buildingName"] = name,
+        ["vec"] = pos,
+        ["cframe"] = CFrame.new(pos) * CFrame.Angles(0, math.rad(yRot or 0), 0),
+        ["yrot"] = yRot or 0,
+        ["cursor"] = {["Hit"] = {["p"] = pos}, ["Target"] = workspace.Terrain},
+        ["isMobile"] = Vars.IS_MOBILE
+    }
+    
+    if packets and packets.PlaceStructure then 
+        return sendPacket("PlaceStructure", data)
+    elseif Vars.PlaceEvent then
+        local success, err = pcall(function()
+            Vars.PlaceEvent:FireServer(data)
+        end)
+        return success
+    end
+    return false
+end
+
+local function placeCampfireAtPlayer()
+    local char = plr.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+    
+    local pos = root.Position + Vector3.new(0, -3, 0)
+    return placeStructure("Campfire", pos, math.random(0, 360))
+end
+
+local function HandleDoors(filter, shouldHide)
+    local dep = workspace:FindFirstChild("Deployables")
+    if not dep then return end
+    
+    -- Clear any leftover hidden doors when turning off
+    if not shouldHide then
+        for door, originalParent in pairs(Vars.hiddenDoors) do
+            if originalParent and originalParent.Parent then
+                door.Parent = originalParent
+            end
+        end
+        Vars.hiddenDoors = {}
+        return
+    end
+    
+    -- Only hide doors if explicitly enabled
+    if shouldHide then
+        local newHidden = {}
+        for _, item in ipairs(dep:GetChildren()) do
+            if item:IsA("Model") and item.Name:find(filter) then
+                local door = item:FindFirstChild("Door")
+                if door and not Vars.hiddenDoors[door] then
+                    Vars.hiddenDoors[door] = item
+                    door.Parent = nil
+                end
+            end
+        end
+    end
+end
+
+local function FixAllGateDoors()
+    local dep = workspace:FindFirstChild("Deployables")
+    if not dep then return end
+    
+    -- Restore all gates
+    for door, parent in pairs(Vars.removedGateDoors) do
+        if door and parent and parent.Parent then
+            door.Parent = parent
+        end
+    end
+    
+    Vars.removedGateDoors = {}
+    
+    -- Only hide if explicitly enabled
+    if Vars.gateToggleEnabled then
+        for _, item in ipairs(dep:GetChildren()) do
+            if item:IsA("Model") and item.Name:find("Gate") then
+                local door = item:FindFirstChild("Door")
+                if door then 
+                    Vars.removedGateDoors[door] = item
+                    door.Parent = nil 
+                end
+            end
+        end
+    end
+end
+
+local function getBloodfruitCount()
+    local success, result = pcall(function()
+        local gui = plr.PlayerGui.MainGui.RightPanel.Inventory.List
+        local bloodfruit = gui.Bloodfruit
+        local text = bloodfruit.QuantityImage.QuantityText.Text
+        return tonumber((text:gsub("%D", ""))) 
+    end)
+    return success and result or 0
+end
+
+local function sendBloodLog(url, count, statusType)
+    local requestFunc = syn and syn.request or http and http.request or http_request or request
+    if not requestFunc then return end
+
+    local color = 0x2ecc71
+    local statusText = "Stable"
+    local note = "Tracking Inventory"
+
+    if statusType == "TEST" then
+        statusText = "Initialized"
+        note = "Logger Active"
+    elseif count <= 5000 then
+        color = 0xff0000
+        statusText = "Low"
+        note = "Get Some More U Retard"
+    end
+
+    local data = {
+        ["embeds"] = {{
+            ["title"] = "Bloodfruit Update | " .. plr.Name,
+            ["color"] = color,
+            ["fields"] = {
+                {["name"] = "Amount", ["value"] = "```" .. tostring(count) .. "```", ["inline"] = true},
+                {["name"] = "Status", ["value"] = "```" .. statusText .. "```", ["inline"] = true}
+            },
+            ["description"] = note,
+            ["footer"] = {["text"] = "Nevox | " .. os.date("%X")},
+            ["timestamp"] = os.date("!%Y-%m-%dT%H:%M:%SZ")
+        }}
+    }
+
+    requestFunc({
+        Url = url,
+        Method = "POST",
+        Headers = {["Content-Type"] = "application/json"},
+        Body = HttpService:JSONEncode(data)
+    })
+end
+
+local function swingTool(targets)
+    if type(targets) ~= "table" then targets = {targets} end
+    local c = plr.Character
+    local hrp = c and c:FindFirstChild("HumanoidRootPart")
+    return sendPacket("SwingTool", {
+        entityIDs = targets,
+        playerStates = {},
+        cframe = hrp and hrp.CFrame or CFrame.new(),
+        timestamp = workspace:GetServerTimeNow()
+    })
+end
+
+local function pickupItem(entityid)
+    return sendPacket("Pickup", entityid)
+end
+
+local function dropItemByName(itemName)
+    if itemName == "All" then
+        local inventory = plr.PlayerGui:FindFirstChild("MainGui")
+        if not inventory then return false end
+        inventory = inventory:FindFirstChild("RightPanel")
+        if not inventory then return false end
+        inventory = inventory:FindFirstChild("Inventory")
+        if not inventory then return false end
+        local list = inventory:FindFirstChild("List")
+        if not list then return false end
+        
+        local anySuccess = false
+        for _, child in ipairs(list:GetChildren()) do
+            if child:IsA("ImageLabel") and child.Name ~= "" then
+                local success = sendPacket("DropBagItem", child.LayoutOrder)
+                anySuccess = anySuccess or success
+            end
+        end
+        return anySuccess
+    else
+        local inventory = plr.PlayerGui:FindFirstChild("MainGui")
+        if not inventory then return false end
+        inventory = inventory:FindFirstChild("RightPanel")
+        if not inventory then return false end
+        inventory = inventory:FindFirstChild("Inventory")
+        if not inventory then return false end
+        local list = inventory:FindFirstChild("List")
+        if not list then return false end
+        
+        for _, child in ipairs(list:GetChildren()) do
+            if child:IsA("ImageLabel") and child.Name == itemName then
+                return sendPacket("DropBagItem", child.LayoutOrder)
+            end
+        end
+    end
+    return false
+end
+
+local function useBagItem(layoutOrder)
+    return sendPacket("UseBagItem", layoutOrder)
+end
+
+local function interactStructure(data)
+    return sendPacket("InteractStructure", data)
+end
+
+local function interactWithObject(entityID, targetObject)
+    local success1 = sendPacket("ForceInteract", entityID)
+    local success2 = sendPacket("ForceInteract", {entityID, targetObject})
+    return success1 and success2
+end
+
+-- =============================================
+-- AUTO COIN PRESS FUNCTIONS (NO COOLDOWNS)
+-- =============================================
+local function findNearestCoinPress(range)
+    updateCache()
+    local deployables = cache.DeployablesFolder
+    if not deployables then return nil end
+    
+    local nearest = nil
+    local nearestDist = math.huge
+    
+    for _, obj in pairs(deployables:GetChildren()) do
+        if obj:IsA("Model") and (obj.Name:find("Coin Press") or obj.Name:find("CoinPress")) then
+            local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+            if part and root then
+                local dist = (part.Position - root.Position).Magnitude
+                if dist < nearestDist and dist <= range then
+                    nearestDist = dist
+                    nearest = {obj = obj, eid = obj:GetAttribute("EntityID"), dist = dist}
+                end
+            end
+        end
+    end
+    
+    return nearest
+end
+
+local function useCoinPress()
+    if not Misc2Vars.autoCoinPressEnabled then return end
+    
+    local coinPress = findNearestCoinPress(Misc2Vars.coinPressRange)
+    if coinPress and coinPress.eid then
+        local data = {entityID = coinPress.eid, itemID = 597}
+        return sendPacket("InteractStructure", data)
+    end
+    return false
+end
+
+-- =============================================
+-- AUTO BUY FUNCTIONS (NO COOLDOWNS)
+-- =============================================
+local function purchaseItem()
+    local itemId = nil
+    
+    if Misc2Vars.useCustomBuyItem and Misc2Vars.customBuyItem ~= "" then
+        itemId = getItemId(Misc2Vars.customBuyItem)
+    else
+        itemId = getItemId(Misc2Vars.selectedBuyItem)
+    end
+    
+    if itemId then
+        return sendPacket("PurchaseFromShop", itemId)
+    end
+    
+    return false
+end
+
+-- =============================================
+-- AUTO CRAFT FUNCTIONS (NO COOLDOWNS)
+-- =============================================
+local function craftItem()
+    local itemId = nil
+    
+    if Misc2Vars.useCustomCraftItem and Misc2Vars.customCraftItem ~= "" then
+        itemId = getItemId(Misc2Vars.customCraftItem)
+    else
+        itemId = getItemId(Misc2Vars.selectedCraftItem)
+    end
+    
+    if itemId then
+        return sendPacket("CraftItem", itemId)
+    end
+    
+    return false
+end
+
+-- =============================================
+-- OPTIMIZED FARMING FUNCTIONS
+-- =============================================
+local function getPlantBoxes(range)
+    updateCache()
+    local deployables = cache.DeployablesFolder
+    if not deployables then return {} end
+    
+    local plantboxes = {}
+    
+    for _, deployable in ipairs(deployables:GetChildren()) do
+        if deployable:IsA("Model") and deployable.Name == "Plant Box" then
+            local entityid = deployable:GetAttribute("EntityID")
+            local ppart = deployable.PrimaryPart or deployable:FindFirstChildWhichIsA("BasePart")
+            if entityid and ppart then
+                local dist = (ppart.Position - root.Position).Magnitude
+                if dist <= range then
+                    table.insert(plantboxes, { entityid = entityid, deployable = deployable, dist = dist })
+                end
+            end
+        end
+    end
+    return plantboxes
+end
+
+local function getBushes(range, fruitname)
+    local bushes = {}
+    local fruitnameLower = string.lower(fruitname)
+    
+    for _, model in ipairs(workspace:GetChildren()) do
+        if model:IsA("Model") and string.find(string.lower(model.Name), fruitnameLower) then
+            local ppart = model.PrimaryPart or model:FindFirstChildWhichIsA("BasePart")
+            if ppart then
+                local dist = (ppart.Position - root.Position).Magnitude
+                if dist <= range then
+                    local entityid = model:GetAttribute("EntityID")
+                    if entityid then
+                        table.insert(bushes, { entityid = entityid, model = model, dist = dist })
+                    end
+                end
+            end
+        end
+    end
+    return bushes
+end
+
+-- =============================================
+-- OPTIMIZED RESOURCE AURA FUNCTIONS
+-- =============================================
+local function scanResources(range)
+    local now = tick()
+    if now - cache.LastResourceScan < 0.3 then return cache.CachedResources end
+    
+    updateCache()
+    cache.CachedResources = {}
+    
+    local resources = cache.ResourcesFolder
+    if resources then
+        for _, obj in ipairs(resources:GetChildren()) do
+            if obj:IsA("Model") then
+                local entityId = obj:GetAttribute("EntityID")
+                local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+                if entityId and part then
+                    local dist = (part.Position - root.Position).Magnitude
+                    if dist <= range then
+                        table.insert(cache.CachedResources, {eid = entityId, dist = dist, obj = obj})
+                    end
+                end
+            end
+        end
+    end
+    
+    cache.LastResourceScan = now
+    return cache.CachedResources
+end
+
+local function scanMounds(range)
+    local now = tick()
+    if now - cache.LastMoundScan < 0.3 then return cache.CachedMounds end
+    
+    updateCache()
+    cache.CachedMounds = {}
+    
+    local mounds = cache.MoundsFolder
+    if mounds then
+        for _, obj in ipairs(mounds:GetChildren()) do
+            if obj:IsA("Model") then
+                local entityId = obj:GetAttribute("EntityID")
+                local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+                if entityId and part then
+                    local dist = (part.Position - root.Position).Magnitude
+                    if dist <= range then
+                        table.insert(cache.CachedMounds, {eid = entityId, dist = dist, obj = obj})
+                    end
+                end
+            end
+        end
+    end
+    
+    cache.LastMoundScan = now
+    return cache.CachedMounds
+end
+
+local function scanCritters(range)
+    local now = tick()
+    if now - cache.LastCritterScan < 0.3 then return cache.CachedCritters end
+    
+    updateCache()
+    cache.CachedCritters = {}
+    
+    local critters = cache.CrittersFolder
+    if critters then
+        for _, critter in ipairs(critters:GetChildren()) do
+            if critter:IsA("Model") then
+                local entityId = critter:GetAttribute("EntityID")
+                local part = critter.PrimaryPart or critter:FindFirstChildWhichIsA("BasePart")
+                if entityId and part then
+                    local dist = (part.Position - root.Position).Magnitude
+                    if dist <= range then
+                        table.insert(cache.CachedCritters, {eid = entityId, dist = dist, critter = critter})
+                    end
+                end
+            end
+        end
+    end
+    
+    cache.LastCritterScan = now
+    return cache.CachedCritters
+end
+
+-- =============================================
+-- OPTIMIZED AUTO PICKUP FUNCTION
+-- =============================================
+local function optimizedPickup()
+    if not Vars.autoPickupEnabled or not root then return end
+    
+    updateCache()
+    local items = cache.ItemsFolder
+    if not items then return end
+    
+    local now = tick()
+    if now - cache.LastItemScan < 0.00001 then return end
+    
+    cache.CachedItems = {}
+    local toPickup = {}
+    
+    -- Scan items
+    for _, item in ipairs(items:GetChildren()) do
+        local shouldPick = Vars.PickAllMode or Vars.selectedItems[item.Name]
+        
+        if Vars.customPickupEnabled and Vars.customPickupText ~= "" then
+            if string.find(string.lower(item.Name), string.lower(Vars.customPickupText)) then
+                shouldPick = true
+            end
+        end
+
+        if shouldPick then
+            local itemPos = item:GetPivot().Position
+            local dist = (itemPos - root.Position).Magnitude
+            
+            if dist <= Vars.pickupRange then
+                local id = item:GetAttribute("EntityID") or item:GetAttribute("ID")
+                if id then
+                    table.insert(cache.CachedItems, {item = item, id = id, dist = dist})
+                    table.insert(toPickup, id)
+                end
+            end
+        end
+    end
+    
+    -- Pickup all items at once
+    for _, id in ipairs(toPickup) do
+        pickupItem(id)
+    end
+    
+    -- Chest pickup
+    if Vars.chestPickupEnabled then
+        local deployables = cache.DeployablesFolder
+        if deployables then
+            for _, chest in ipairs(deployables:GetChildren()) do
+                if chest:IsA("Model") and chest:FindFirstChild("Contents") then
+                    for _, item in ipairs(chest.Contents:GetChildren()) do
+                        local shouldPick = Vars.PickAllMode or Vars.selectedItems[item.Name]
+                        if shouldPick then
+                            local dist = (chest.PrimaryPart.Position - root.Position).Magnitude
+                            if dist <= Vars.pickupRange then
+                                local id = item:GetAttribute("EntityID")
+                                if id then
+                                    pickupItem(id)
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+        end
+    end
+    
+    cache.LastItemScan = now
+end
+
+-- =============================================
+-- TWEEN FUNCTIONS
+-- =============================================
+local function smartTween(targetPosition, heightOffset)
+    if Vars.currentTween then
+        Vars.currentTween:Cancel()
+        Vars.currentTween = nil
+    end
+    
+    local char = plr.Character
+    if not char or not char:FindFirstChild("HumanoidRootPart") then return end
+    
+    local humanoid = char:FindFirstChild("Humanoid")
+    if not humanoid then return end
+    
+    local currentPos = char.HumanoidRootPart.Position
+    local targetPos = targetPosition + Vector3.new(0, heightOffset or 3, 0)
+    
+    local path = pathService:CreatePath({
+        AgentRadius = 2,
+        AgentHeight = 5,
+        AgentCanJump = true,
+        WaypointSpacing = 4,
+        Costs = {
+            Water = 20,
+            Lava = 100
+        }
+    })
+    
+    path:ComputeAsync(currentPos, targetPos)
+    
+    if path.Status == Enum.PathStatus.Success then
+        local waypoints = path:GetWaypoints()
+        
+        for i, waypoint in ipairs(waypoints) do
+            if not Vars.tweenPlantBoxEnabled and not Vars.tweenBushEnabled then
+                break
+            end
+            
+            if waypoint.Action == Enum.PathWaypointAction.Jump then
+                humanoid.Jump = true
+            end
+            
+            local distance = (waypoint.Position - char.HumanoidRootPart.Position).Magnitude
+            local tweenTime = distance / math.min(Vars.tweenSpeed, 21)
+            
+            local tweenInfo = TweenInfo.new(
+                tweenTime,
+                Enum.EasingStyle.Quad,
+                Enum.EasingDirection.Out,
+                0,
+                false,
+                0
+            )
+            
+            local targetCFrame = CFrame.new(waypoint.Position) * CFrame.Angles(0, char.HumanoidRootPart.CFrame.Y, 0)
+            
+            Vars.currentTween = tspmo:Create(char.HumanoidRootPart, tweenInfo, {CFrame = targetCFrame})
+            Vars.currentTween:Play()
+            
+            local completed = false
+            Vars.currentTween.Completed:Connect(function()
+                completed = true
+            end)
+            
+            local startTime = tick()
+            while not completed and tick() - startTime < tweenTime + 1 do
+                if not Vars.tweenPlantBoxEnabled and not Vars.tweenBushEnabled then
+                    break
+                end
+                RunService.Heartbeat:Wait()
+            end
+            
+            if not completed then
+                Vars.currentTween:Cancel()
+            end
+        end
+    else
+        local distance = (targetPos - currentPos).Magnitude
+        local tweenTime = distance / math.min(Vars.tweenSpeed, 21)
+        
+        local tweenInfo = TweenInfo.new(
+            tweenTime,
+            Enum.EasingStyle.Quad,
+            Enum.EasingDirection.Out,
+            0,
+            false,
+            0
+        )
+        
+        local targetCFrame = CFrame.new(targetPos) * CFrame.Angles(0, char.HumanoidRootPart.CFrame.Y, 0)
+        
+        Vars.currentTween = tspmo:Create(char.HumanoidRootPart, tweenInfo, {CFrame = targetCFrame})
+        Vars.currentTween:Play()
+    end
+end
+
+-- =============================================
+-- PLAYER STATS FUNCTIONS
+-- =============================================
+local function updateWalkspeed(enabled)
+    if Vars.walkConn then Vars.walkConn:Disconnect() end
+    if enabled then
+        hum.WalkSpeed = Vars.walkSpeedValue
+        Vars.walkConn = runs.RenderStepped:Connect(function() 
+            if hum and hum.Parent then
+                hum.WalkSpeed = Vars.walkSpeedValue
+            end
+        end)
+    else
+        hum.WalkSpeed = Vars.originalValues.WalkSpeed
+    end
+end
+
+local function updateJumpPower(enabled)
+    if Vars.jumpConn then Vars.jumpConn:Disconnect() end
+    if enabled then
+        hum.JumpPower = Vars.jumpPowerValue
+        Vars.jumpConn = runs.RenderStepped:Connect(function() 
+            if hum and hum.Parent then
+                hum.JumpPower = Vars.jumpPowerValue
+            end
+        end)
+    else
+        hum.JumpPower = Vars.originalValues.JumpPower
+    end
+end
+
+local function updateHipHeight(enabled)
+    if Vars.hipConn then Vars.hipConn:Disconnect() end
+    if enabled then
+        hum.HipHeight = Vars.hipHeightValue
+        Vars.hipConn = runs.RenderStepped:Connect(function() 
+            if hum and hum.Parent then
+                hum.HipHeight = Vars.hipHeightValue
+            end
+        end)
+    else
+        hum.HipHeight = Vars.originalValues.HipHeight
+    end
+end
+
+local function updateNoSlip(enabled)
+    if Vars.slopeConn then Vars.slopeConn:Disconnect() end
+    if enabled then
+        hum.MaxSlopeAngle = 89.9
+        Vars.slopeConn = runs.RenderStepped:Connect(function() 
+            if hum and hum.Parent then
+                hum.MaxSlopeAngle = 89.9 
+            end
+        end)
+    else
+        hum.MaxSlopeAngle = Vars.originalValues.MaxSlopeAngle
+    end
+end
+
+local function updateDoubleJump(enabled)
+    for _, c in pairs(Vars.doubleJumpConnections) do c:Disconnect() end
+    Vars.doubleJumpConnections = {}
+    
+    if enabled then
+        local ground = runs.RenderStepped:Connect(function()
+            if hum and hum.Parent and hum.FloorMaterial ~= Enum.Material.Air then 
+                Vars.hasDoubleJumped = false 
+                Vars.canDoubleJump = true 
+            end
+        end)
+        
+        local input = uis.InputBegan:Connect(function(inp, gp)
+            if gp then return end
+            if hum and hum.Parent and inp.KeyCode == Enum.KeyCode.Space and hum.FloorMaterial == Enum.Material.Air and Vars.canDoubleJump and not Vars.hasDoubleJumped then
+                local currentVelocity = root.Velocity
+                root.Velocity = Vector3.new(currentVelocity.X, Vars.jumpPowerValue, currentVelocity.Z)
+                Vars.hasDoubleJumped = true
+                Vars.canDoubleJump = false
+            end
+        end)
+        
+        table.insert(Vars.doubleJumpConnections, ground)
+        table.insert(Vars.doubleJumpConnections, input)
+    end
+end
+
+-- =============================================
+-- GOLD FARM FUNCTIONS
+-- =============================================
+local function smartPathfindToPosition(targetPos, speed)
+    if not root then return false end
+    
+    if Vars.activeGoldTween then
+        Vars.activeGoldTween:Cancel()
+        Vars.activeGoldTween = nil
+    end
+    
+    local path = pathService:CreatePath({
+        AgentRadius = 2,
+        AgentHeight = 5,
+        AgentCanJump = true,
+        WaypointSpacing = 4
+    })
+    
+    path:ComputeAsync(root.Position, targetPos + Vector3.new(0, 3, 0))
+    
+    if path.Status == Enum.PathStatus.Success then
+        local waypoints = path:GetWaypoints()
+        
+        for i, waypoint in ipairs(waypoints) do
+            if not Vars.goldFarmEnabled then
+                return false
+            end
+            
+            if waypoint.Action == Enum.PathWaypointAction.Jump then
+                hum.Jump = true
+            end
+            
+            local distance = (waypoint.Position - root.Position).Magnitude
+            local tweenTime = distance / math.min(speed, 21)
+            
+            local tweenInfo = TweenInfo.new(tweenTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0)
+            
+            Vars.activeGoldTween = tspmo:Create(root, tweenInfo, {CFrame = CFrame.new(waypoint.Position)})
+            Vars.activeGoldTween:Play()
+            
+            local completed = false
+            Vars.activeGoldTween.Completed:Connect(function()
+                completed = true
+            end)
+            
+            local startTime = tick()
+            while not completed and tick() - startTime < tweenTime + 1 do
+                if not Vars.goldFarmEnabled then
+                    if Vars.activeGoldTween then
+                        Vars.activeGoldTween:Cancel()
+                    end
+                    Vars.activeGoldTween = nil
+                    return false
+                end
+                task.wait()
+            end
+        end
+        Vars.activeGoldTween = nil
+        return true
+    end
+    
+    local distance = (targetPos - root.Position).Magnitude
+    local tweenTime = distance / math.min(speed, 21)
+    
+    local tweenInfo = TweenInfo.new(tweenTime, Enum.EasingStyle.Quad, Enum.EasingDirection.Out, 0, false, 0)
+    
+    Vars.activeGoldTween = tspmo:Create(root, tweenInfo, {CFrame = CFrame.new(targetPos + Vector3.new(0, 3, 0))})
+    Vars.activeGoldTween:Play()
+    
+    local completed = false
+    Vars.activeGoldTween.Completed:Connect(function()
+        completed = true
+        Vars.activeGoldTween = nil
+    end)
+    
+    local startTime = tick()
+    while not completed and tick() - startTime < tweenTime + 2 do
+        if not Vars.goldFarmEnabled then
+            if Vars.activeGoldTween then
+                Vars.activeGoldTween:Cancel()
+            end
+            Vars.activeGoldTween = nil
+            return false
+        end
+        task.wait()
+    end
+    
+    return true
+end
+
+local function pickupRawGold()
+    if not Vars.goldFarmEnabled then return end
+    
+    updateCache()
+    local items = cache.ItemsFolder
+    if items then
+        local toPickup = {}
+        for _, item in ipairs(items:GetChildren()) do
+            if item.Name:find("Gold") or item.Name == "Ice" or (Vars.icePickupToggle and item.Name == "Ice Cube") then
+                local pos = item:GetPivot().Position
+                if (pos - root.Position).Magnitude < 35 then
+                    local eid = item:GetAttribute("EntityID")
+                    if eid then
+                        table.insert(toPickup, eid)
+                    end
+                end
+            end
+        end
+        
+        -- Pickup all
+        for _, eid in ipairs(toPickup) do
+            pickupItem(eid)
+        end
+    end
+end
+
+-- =============================================
+-- CRYSTAL FARM FUNCTIONS
+-- =============================================
+local function findCrystalLodesInRange(range)
+    local lodes = {}
+    updateCache()
+    local resources = cache.ResourcesFolder
+    
+    if resources then
+        for _, obj in ipairs(resources:GetChildren()) do
+            if obj:IsA("Model") and obj.Name:find("Crystal Lode") then
+                local part = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+                if part then
+                    local dist = (part.Position - root.Position).Magnitude
+                    if dist <= range then
+                        table.insert(lodes, {
+                            obj = obj,
+                            pos = part.Position,
+                            eid = obj:GetAttribute("EntityID"),
+                            dist = dist
+                        })
+                    end
+                end
+            end
+        end
+    end
+    
+    return lodes
+end
+
+local function pickupCrystalChunks()
+    if not Vars.crystalFarmEnabled then return end
+    
+    updateCache()
+    local items = cache.ItemsFolder
+    if items then
+        local toPickup = {}
+        for _, item in ipairs(items:GetChildren()) do
+            if item.Name == "Crystal Chunk" then
+                local pos = item:GetPivot().Position
+                if (pos - root.Position).Magnitude < 35 then
+                    local eid = item:GetAttribute("EntityID")
+                    if eid then
+                        table.insert(toPickup, eid)
+                    end
+                end
+            end
+        end
+        
+        for _, eid in ipairs(toPickup) do
+            pickupItem(eid)
+        end
+    end
+end
+
+-- =============================================
+-- QUEEN ANT FUNCTIONS
+-- =============================================
+local function findQueenAnt()
+    updateCache()
+    local critters = cache.CrittersFolder
+    if not critters then return nil end
+    
+    for _, critter in ipairs(critters:GetChildren()) do
+        if critter:IsA("Model") and (critter.Name == "Queen Ant" or string.find(critter.Name, "Queen Ant")) then
+            local part = critter.PrimaryPart or critter:FindFirstChildWhichIsA("BasePart")
+            if part then
+                local dist = (part.Position - root.Position).Magnitude
+                if dist <= Vars.critterRange then
+                    local eid = critter:GetAttribute("EntityID")
+                    if eid then
+                        return {entityid = eid, dist = dist}
+                    end
+                end
+            end
+        end
+    end
+    return nil
+end
+
+local function findQueenServants()
+    local servants = {}
+    updateCache()
+    local critters = cache.CrittersFolder
+    if not critters then return servants end
+    
+    for _, critter in ipairs(critters:GetChildren()) do
+        if critter:IsA("Model") and string.find(critter.Name, "Queen Ant's Servant") then
+            local part = critter.PrimaryPart or critter:FindFirstChildWhichIsA("BasePart")
+            if part then
+                local dist = (part.Position - root.Position).Magnitude
+                if dist <= Vars.critterRange then
+                    local eid = critter:GetAttribute("EntityID")
+                    if eid then
+                        table.insert(servants, {entityid = eid, dist = dist})
+                    end
+                end
+            end
+        end
+    end
+    return servants
+end
+
+-- =============================================
+-- CHEST DRAGGING FUNCTIONS
+-- =============================================
+local function getTopChests(count)
+    local chests = {}
+    updateCache()
+    local deployables = cache.DeployablesFolder
+    
+    if deployables then
+        for _, obj in pairs(deployables:GetChildren()) do
+            if obj:IsA("Model") and obj.Name:lower():find("chest") then
+                local ppart = obj.PrimaryPart or obj:FindFirstChildWhichIsA("BasePart")
+                if ppart then
+                    local dist = (ppart.Position - root.Position).Magnitude
+                    table.insert(chests, {obj = obj, dist = dist})
+                end
+            end
+        end
+    end
+    
+    table.sort(chests, function(a, b) return a.dist < b.dist end)
+    
+    local result = {}
+    for i = 1, math.min(count, #chests) do
+        result[i] = chests[i].obj
+    end
+    
+    return result
+end
+
+local function dragItemToChest(item, chest, itemName)
+    if not item or not chest then return end
+    
+    local entityID = item:GetAttribute("EntityID")
+    local primary = item:IsA("BasePart") and item or item.PrimaryPart
+    local chestPart = chest.PrimaryPart or chest:FindFirstChildWhichIsA("BasePart")
+    
+    if not entityID or not primary or not chestPart then return end
+    
+    -- Remove old body position if exists
+    if Vars.attachedItems[primary] then
+        Vars.attachedItems[primary]:Destroy()
+        Vars.attachedItems[primary] = nil
+    end
+    
+    -- Create new body position
+    local bp = Instance.new("BodyPosition")
+    bp.MaxForce = Vector3.new(math.huge, math.huge, math.huge)
+    bp.P = 50000
+    bp.D = 500
+    bp.Position = chestPart.Position + Vector3.new(0, 1.5, 0)
+    bp.Parent = primary
+    Vars.attachedItems[primary] = bp
+    
+    -- Check if close enough to interact
+    if (primary.Position - chestPart.Position).Magnitude <= 5 then
+        interactWithObject(entityID, chest)
+        
+        -- Clean up
+        if Vars.attachedItems[primary] then 
+            Vars.attachedItems[primary]:Destroy() 
+        end
+        Vars.attachedItems[primary] = nil
+        return true
+    end
+    
+    return false
+end
+
+local function autoStoreToChests()
+    if not (Vars.essenceToggle or Vars.magToggle or Vars.rawMeatToggle) then return end
+    if not root or not root.Parent then return end
+    
+    local chests = getTopChests(3)
+    if #chests < 1 then return end
+    
+    local essenceChest = Vars.essenceToggle and chests[1] or nil
+    local magnetiteChest = Vars.magToggle and chests[2] or (#chests >= 2 and chests[2] or chests[1])
+    local meatChest = Vars.rawMeatToggle and chests[3] or (#chests >= 3 and chests[3] or (#chests >= 2 and chests[2] or chests[1]))
+    
+    updateCache()
+    local itemsFolder = cache.ItemsFolder
+    if not itemsFolder then return end
+    
+    for _, item in pairs(itemsFolder:GetChildren()) do
+        local itemName = item.Name
+        local targetChest = nil
+        
+        if itemName == "Essence" and Vars.essenceToggle then
+            targetChest = essenceChest
+        elseif itemName == "Raw Magnetite" and Vars.magToggle then
+            targetChest = magnetiteChest
+        elseif itemName == "Raw Meat" and Vars.rawMeatToggle then
+            targetChest = meatChest
+        end
+        
+        if targetChest then
+            dragItemToChest(item, targetChest, itemName)
+        end
+    end
+end
+
+-- =============================================
+-- CHEST LID REMOVER FUNCTIONS
+-- =============================================
+local function ToggleLids(enabled)
+    updateCache()
+    local deployables = cache.DeployablesFolder
+    if not deployables then return end
+
+    if enabled then
+        -- Remove Lids
+        for _, model in ipairs(deployables:GetChildren()) do
+            if model:IsA("Model") and model.Name:lower():find("chest") then
+                local lid = model:FindFirstChild("Door") or model:FindFirstChild("Lid")
+                if lid then
+                    Vars.lidStorage[lid] = model
+                    lid.Parent = nil
+                end
+            end
+        end
+    else
+        -- Restore ALL lids (not just stored ones)
+        for _, model in ipairs(deployables:GetChildren()) do
+            if model:IsA("Model") and model.Name:lower():find("chest") then
+                local lid = model:FindFirstChild("Door") or model:FindFirstChild("Lid")
+                if lid and lid.Parent == nil then
+                    lid.Parent = model
+                end
+            end
+        end
+        Vars.lidStorage = {}
+    end
+end
+
+-- =============================================
+-- HEALTH & HUNGER FUNCTIONS
+-- =============================================
+local lastHealthCheck = 0
+local lastHungerCheck = 0
+local cachedHealth = 100
+local cachedHunger = 100
+
+local function getHealth()
+    local now = tick()
+    if now - lastHealthCheck < 0.1 then return cachedHealth end
+    
+    local mainGui = plr.PlayerGui:FindFirstChild("MainGui")
+    if not mainGui then return cachedHealth end
+    
+    local stats = mainGui:FindFirstChild("Panels")
+    if not stats then return cachedHealth end
+    stats = stats:FindFirstChild("Stats")
+    if not stats then return cachedHealth end
+    local bars = stats:FindFirstChild("Bars")
+    if not bars then return cachedHealth end
+    local healthBar = bars:FindFirstChild("Health")
+    if not healthBar then return cachedHealth end
+    local valueLabel = healthBar:FindFirstChild("ValueLabel")
+    if not valueLabel then return cachedHealth end
+    
+    if valueLabel.Text then
+        cachedHealth = tonumber(valueLabel.Text:match("%d+")) or 100
+    else
+        cachedHealth = 100
+    end
+    
+    lastHealthCheck = now
+    return cachedHealth
+end
+
+local function getHunger()
+    local now = tick()
+    if now - lastHungerCheck < 0.1 then return cachedHunger end
+    
+    local mainGui = plr.PlayerGui:FindFirstChild("MainGui")
+    if not mainGui then return cachedHunger end
+    
+    local stats = mainGui:FindFirstChild("Panels")
+    if not stats then return cachedHunger end
+    stats = stats:FindFirstChild("Stats")
+    if not stats then return cachedHunger end
+    local bars = stats:FindFirstChild("Bars")
+    if not bars then return cachedHunger end
+    local hungerBar = bars:FindFirstChild("Hunger")
+    if not hungerBar then return cachedHunger end
+    local valueLabel = hungerBar:FindFirstChild("ValueLabel")
+    if not valueLabel then return cachedHunger end
+    
+    if valueLabel.Text then
+        cachedHunger = tonumber(valueLabel.Text:match("%d+")) or 100
+    else
+        cachedHunger = 100
+    end
+    
+    lastHungerCheck = now
+    return cachedHunger
+end
+
+local lastInventoryCheck = 0
+local cachedInventory = {}
+
+local function getInventoryItem(itemName)
+    local now = tick()
+    if now - lastInventoryCheck < 0.2 then
+        return cachedInventory[itemName]
+    end
+    
+    cachedInventory = {}
+    
+    local mainGui = plr.PlayerGui:FindFirstChild("MainGui")
+    if not mainGui then return nil end
+    
+    local rightPanel = mainGui:FindFirstChild("RightPanel")
+    if not rightPanel then return nil end
+    
+    local inventory = rightPanel:FindFirstChild("Inventory")
+    if not inventory then return nil end
+    
+    local list = inventory:FindFirstChild("List")
+    if not list then return nil end
+    
+    for _, child in ipairs(list:GetChildren()) do
+        if child:IsA("ImageLabel") and child.Name ~= "" then
+            cachedInventory[child.Name] = child
+        end
+    end
+    
+    lastInventoryCheck = now
+    return cachedInventory[itemName]
+end
+
+-- =============================================
+-- ENHANCED ESP SYSTEM
+-- =============================================
+local esp = {
+    players = {},
+    connections = {},
+    fonts = {},
+    screengui = Instance.new("ScreenGui", game.CoreGui),
+    cache = Instance.new("ScreenGui", game.CoreGui)
+}
+
+esp.screengui.Name = "019dawd37adu8zx8awdwad" -- Random name to avoid detection
+esp.screengui.IgnoreGuiInset = true
+esp.screengui.Enabled = false
+esp.cache.Enabled = false
+
+-- Bone connections for skeleton ESP
+local bones = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LowerTorso"},
+    {"UpperTorso", "LeftUpperArm"},
+    {"UpperTorso", "RightUpperArm"},
+    {"LeftUpperArm", "LeftLowerArm"},
+    {"RightUpperArm", "RightLowerArm"},
+    {"LowerTorso", "LeftUpperLeg"},
+    {"LowerTorso", "RightUpperLeg"},
+    {"LeftUpperLeg", "LeftLowerLeg"},
+    {"RightUpperLeg", "RightLowerLeg"},
+}
+
+-- Setup fonts
+local function setupFonts()
+    local fontPath = "ProggyTiny.ttf"
+    
+    if not isfile(fontPath) then
+        writefile(fontPath, game:HttpGet("https://github.com/i77lhm/storage/raw/refs/heads/main/fonts/ProggyTiny.ttf"))
+    end
+    
+    esp.fonts.main = Font.new(getcustomasset(fontPath), Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+    if not esp.fonts.main then
+        esp.fonts.main = Font.new("rbxasset://fonts/families/Arial.json", Enum.FontWeight.Regular, Enum.FontStyle.Normal)
+    end
+end
+
+setupFonts()
+
+-- ESP flags
+local espFlags = {
+    Enabled = false,
+    Names = true,
+    Boxes = true,
+    Healthbar = true,
+    Distance = true,
+    Weapon = true,
+    Skeletons = true,
+    ArmorInfo = true,
+    UseTeamColor = true,
+    MaxDistance = 2500,
+    
+    Colors = {
+        Name = Color3.fromRGB(255, 255, 255),
+        Box = Color3.fromRGB(255, 255, 255),
+        HealthHigh = Color3.fromRGB(0, 255, 0),
+        HealthLow = Color3.fromRGB(255, 0, 0),
+        Distance = Color3.fromRGB(255, 255, 255),
+        Weapon = Color3.fromRGB(255, 255, 255),
+        Skeleton = Color3.fromRGB(255, 255, 255),
+        ArmorInfo = Color3.fromRGB(255, 255, 255)
+    }
+}
+
+-- Armor detection
+local ignoreItems = {
+    ["Void Bag"] = true,
+    ["God Pouch"] = true,
+    ["Pouch"] = true,
+    ["Bag"] = true
+}
+
+local function isActualArmor(partName)
+    local lowerName = partName:lower()
+    if lowerName:find("bag") or lowerName:find("pouch") then
+        return false
+    end
+    return lowerName:find("chest") or 
+           lowerName:find("legs") or 
+           lowerName:find("halo") or 
+           lowerName:find("helm") or 
+           lowerName:find("greaves") or 
+           lowerName:find("rock") or
+           lowerName:find("armor") or
+           lowerName:find("plate")
+end
+
+local function hasGodArmor(playerChar)
+    if not playerChar then return false, 0 end
+    
+    local godPieces = 0
+    for _, part in pairs(playerChar:GetChildren()) do
+        local partName = part.Name
+        if not ignoreItems[partName] and isActualArmor(partName) then
+            if partName == "God Chestplate" or partName == "God Legs" or 
+               partName == "God Halo" or partName == "God Rock" then
+                godPieces = godPieces + 1
+            end
+        end
+    end
+    
+    return godPieces >= 1, godPieces
+end
+
+local function hasVoidArmor(playerChar)
+    if not playerChar then return false end
+    
+    for _, part in pairs(playerChar:GetChildren()) do
+        local partName = part.Name
+        if not ignoreItems[partName] and isActualArmor(partName) then
+            if partName:find("Void") then
+                return true
+            end
+        end
+    end
+    
+    return false
+end
+
+local function hasCustomArmor(playerChar, customText)
+    if not playerChar or customText == "" then return false end
+    
+    local customTextLower = customText:lower()
+    for _, part in pairs(playerChar:GetChildren()) do
+        local partName = part.Name
+        if not ignoreItems[partName] and isActualArmor(partName) then
+            if partName:lower():find(customTextLower) then
+                return true
+            end
+        end
+    end
+    
+    return false
+end
+
+local function getArmorType(playerChar)
+    if not playerChar then return "None" end
+    
+    local hasGod, godPieces = hasGodArmor(playerChar)
+    local hasVoid = hasVoidArmor(playerChar)
+    
+    if hasGod then
+        if godPieces >= 4 then
+            return "Full God"
+        else
+            return "God Armor"
+        end
+    elseif hasVoid then
+        return "Void Armor"
+    end
+    
+    for _, part in pairs(playerChar:GetChildren()) do
+        local partName = part.Name
+        if not ignoreItems[partName] and isActualArmor(partName) then
+            local armorName = part.Name:match("^%S+") or part.Name
+            if armorName and armorName ~= "Character" and armorName ~= "Humanoid" then
+                return armorName
+            end
+        end
+    end
+    
+    return "None"
+end
+
+local function shouldShowPlayerESP(player)
+    if player == plr then return false end
+    
+    local playerChar = workspace.Players:FindFirstChild(player.Name)
+    if not playerChar then return false end
+    
+    local armorType = getArmorType(playerChar)
+    local hasGod = hasGodArmor(playerChar)
+    local hasVoid = hasVoidArmor(playerChar)
+    
+    if Vars.espArmorMode == "All" then
+        return true
+    elseif Vars.espArmorMode == "God" then
+        return hasGod
+    elseif Vars.espArmorMode == "Void" then
+        return hasVoid
+    elseif Vars.espArmorMode == "Custom" then
+        return hasCustomArmor(playerChar, Vars.espCustomArmorText)
+    elseif Vars.espArmorMode == "God+Void" then
+        return hasGod or hasVoid
+    end
+    
+    return false
+end
+
+-- Screen position calculation
+function esp:get_screen_pos(world_position)
+    local viewport_size = camera.ViewportSize
+    local local_position = camera.CFrame:pointToObjectSpace(world_position) 
+    
+    local aspect_ratio = viewport_size.x / viewport_size.y
+    local half_height = -local_position.z * math.tan(math.rad(camera.FieldOfView / 2))
+    local half_width = aspect_ratio * half_height
+    
+    local far_plane_corner = Vector3.new(-half_width, half_height, local_position.z)
+    local relative_position = local_position - far_plane_corner
+
+    local screen_x = relative_position.x / (half_width * 2)
+    local screen_y = -relative_position.y / (half_height * 2)
+
+    local is_on_screen = -local_position.z > 0 and screen_x >= 0 and screen_x <= 1 and screen_y >= 0 and screen_y <= 1
+    
+    return Vector3.new(screen_x * viewport_size.x, screen_y * viewport_size.y, -local_position.z), is_on_screen
+end
+
+-- Box calculation
+function esp:box_solve(torso)
+    if not torso then
+        return nil, nil, nil
+    end
+    
+    local ViewportTop = torso.Position + (torso.CFrame.UpVector * 1.8) + camera.CFrame.UpVector
+    local ViewportBottom = torso.Position - (torso.CFrame.UpVector * 2.5) - camera.CFrame.UpVector
+    local Distance = (torso.Position - camera.CFrame.p).Magnitude
+
+    local Top, TopIsRendered = esp:get_screen_pos(ViewportTop)
+    local Bottom, BottomIsRendered = esp:get_screen_pos(ViewportBottom)
+
+    local Width = math.max(math.floor(math.abs(Top.X - Bottom.X)), 3)
+    local Height = math.max(math.floor(math.max(math.abs(Bottom.Y - Top.Y), Width / 2)), 3)
+    local BoxSize = Vector2.new(math.floor(math.max(Height / 1.5, Width)), Height)
+    local BoxPosition = Vector2.new(math.floor(Top.X * 0.5 + Bottom.X * 0.5 - BoxSize.X * 0.5), math.floor(math.min(Top.Y, Bottom.Y)))
+    
+    return BoxSize, BoxPosition, TopIsRendered, Distance
+end
+
+-- Create ESP object
+function esp:create_object(player)
+    if player == plr then return end
+    
+    local data = { 
+        objects = {}, 
+        info = {character = nil, humanoid = nil}, 
+        drawings = {},
+        armorText = "None",
+        weaponText = "None"
+    }
+    
+    esp.players[player.Name] = data
+
+    local objects = data.objects
+    
+    objects["holder"] = Instance.new("Frame")
+    objects["holder"].Name = "ESP_Holder"
+    objects["holder"].Parent = esp.screengui
+    objects["holder"].BackgroundTransparency = 1
+    objects["holder"].Position = UDim2.new(0, 0, 0, 0)
+    objects["holder"].Size = UDim2.new(0, 0, 0, 0)
+    objects["holder"].Visible = false
+    
+    objects["name"] = Instance.new("TextLabel")
+    objects["name"].FontFace = esp.fonts.main
+    objects["name"].Parent = objects["holder"]
+    objects["name"].TextColor3 = espFlags.Colors.Name
+    objects["name"].Text = player.Name
+    objects["name"].TextStrokeTransparency = 0
+    objects["name"].AnchorPoint = Vector2.new(0.5, 0)
+    objects["name"].Size = UDim2.new(0, 0, 0, 0)
+    objects["name"].BackgroundTransparency = 1
+    objects["name"].Position = UDim2.new(0.5, 0, 0, -25)
+    objects["name"].TextSize = 13
+    objects["name"].AutomaticSize = Enum.AutomaticSize.XY
+    
+    objects["info"] = Instance.new("TextLabel")
+    objects["info"].FontFace = esp.fonts.main
+    objects["info"].Parent = objects["holder"]
+    objects["info"].TextColor3 = espFlags.Colors.ArmorInfo
+    objects["info"].Text = "None | None"
+    objects["info"].TextStrokeTransparency = 0
+    objects["info"].AnchorPoint = Vector2.new(0.5, 0)
+    objects["info"].Size = UDim2.new(0, 0, 0, 0)
+    objects["info"].BackgroundTransparency = 1
+    objects["info"].Position = UDim2.new(0.5, 0, 0, -10)
+    objects["info"].TextSize = 11
+    objects["info"].AutomaticSize = Enum.AutomaticSize.XY
+    
+    objects["box_outline"] = Instance.new("UIStroke")
+    objects["box_outline"].Parent = objects["holder"]
+    objects["box_outline"].LineJoinMode = Enum.LineJoinMode.Miter
+    objects["box_outline"].Thickness = 3
+    objects["box_outline"].Color = Color3.new(0, 0, 0)
+    
+    objects["box_handler"] = Instance.new("Frame")
+    objects["box_handler"].Parent = objects["holder"]
+    objects["box_handler"].BackgroundTransparency = 1
+    objects["box_handler"].Position = UDim2.new(0, 1, 0, 1)
+    objects["box_handler"].Size = UDim2.new(1, -2, 1, -2)
+    
+    objects["box_color"] = Instance.new("UIStroke")
+    objects["box_color"].Color = espFlags.Colors.Box
+    objects["box_color"].LineJoinMode = Enum.LineJoinMode.Miter
+    objects["box_color"].Parent = objects["box_handler"]
+    objects["box_color"].Thickness = 1
+    
+    objects["healthbar_holder"] = Instance.new("Frame")
+    objects["healthbar_holder"].AnchorPoint = Vector2.new(1, 0)
+    objects["healthbar_holder"].Parent = objects["holder"]
+    objects["healthbar_holder"].Position = UDim2.new(0, -5, 0, -1)
+    objects["healthbar_holder"].Size = UDim2.new(0, 4, 1, 2)
+    objects["healthbar_holder"].BackgroundColor3 = Color3.new(0, 0, 0)
+    
+    objects["healthbar"] = Instance.new("Frame")
+    objects["healthbar"].Parent = objects["healthbar_holder"]
+    objects["healthbar"].Position = UDim2.new(0, 1, 1, -1)
+    objects["healthbar"].Size = UDim2.new(1, -2, 0, 0)
+    objects["healthbar"].BackgroundColor3 = espFlags.Colors.HealthHigh
+    
+    objects["distance"] = Instance.new("TextLabel")
+    objects["distance"].FontFace = esp.fonts.main
+    objects["distance"].TextColor3 = espFlags.Colors.Distance
+    objects["distance"].Text = "0m"
+    objects["distance"].Parent = objects["holder"]
+    objects["distance"].TextStrokeTransparency = 0
+    objects["distance"].AnchorPoint = Vector2.new(0.5, 0)
+    objects["distance"].Size = UDim2.new(0, 0, 0, 0)
+    objects["distance"].BackgroundTransparency = 1
+    objects["distance"].Position = UDim2.new(0.5, 0, 1, 5)
+    objects["distance"].TextSize = 11
+    objects["distance"].AutomaticSize = Enum.AutomaticSize.XY
+    
+    objects["weapon"] = Instance.new("TextLabel")
+    objects["weapon"].FontFace = esp.fonts.main
+    objects["weapon"].TextColor3 = espFlags.Colors.Weapon
+    objects["weapon"].Text = "[None]"
+    objects["weapon"].Parent = objects["holder"]
+    objects["weapon"].TextStrokeTransparency = 0
+    objects["weapon"].AnchorPoint = Vector2.new(0.5, 0)
+    objects["weapon"].Size = UDim2.new(0, 0, 0, 0)
+    objects["weapon"].BackgroundTransparency = 1
+    objects["weapon"].Position = UDim2.new(0.5, 0, 1, 20)
+    objects["weapon"].TextSize = 11
+    objects["weapon"].AutomaticSize = Enum.AutomaticSize.XY
+    
+    -- Create skeleton drawings
+    for _, bone in pairs(bones) do
+        local line = Drawing.new("Line")
+        line.Color = espFlags.Colors.Skeleton
+        line.Thickness = 1
+        line.Visible = false
+        table.insert(data.drawings, line)
+    end
+    
+    -- Update character info
+    local function updateCharacter()
+        local character = player.Character
+        if character then
+            data.info.character = character
+            local humanoid = character:WaitForChild("Humanoid")
+            data.info.humanoid = humanoid
+            
+            local function updateInfo()
+                if character.Parent then
+                    data.armorText = getArmorType(character)
+                    
+                    -- Check for tools in character or in Tools folder
+                    local weaponName = "None"
+                    
+                    -- Check in character directly
+                    local tool = character:FindFirstChildOfClass("Tool") 
+                    if not tool then
+                        -- Check in Tools folder
+                        local toolsFolder = character:FindFirstChild("Tools")
+                        if toolsFolder then
+                            for _, child in pairs(toolsFolder:GetChildren()) do
+                                if child:IsA("Tool") or child:IsA("Model") then
+                                    tool = child
+                                    break
+                                end
+                            end
+                        end
+                    end
+                    
+                    if tool then
+                        weaponName = tool.Name
+                    end
+                    
+                    data.weaponText = weaponName
+                    
+                    if Vars.espShowArmor and Vars.espShowWeapon then
+                        objects["info"].Text = data.armorText .. " | " .. data.weaponText
+                    elseif Vars.espShowArmor then
+                        objects["info"].Text = data.armorText
+                    elseif Vars.espShowWeapon then
+                        objects["info"].Text = data.weaponText
+                    else
+                        objects["info"].Text = ""
+                    end
+                end
+            end
+            
+            updateInfo()
+            
+            character.ChildAdded:Connect(function(child)
+                if child:IsA("Tool") or child.Name == "Tools" then
+                    updateInfo()
+                end
+            end)
+            
+            character.ChildRemoved:Connect(function(child)
+                if child:IsA("Tool") or child.Name == "Tools" then
+                    updateInfo()
+                end
+            end)
+            
+            -- Also monitor Tools folder
+            local toolsFolder = character:FindFirstChild("Tools")
+            if toolsFolder then
+                toolsFolder.ChildAdded:Connect(updateInfo)
+                toolsFolder.ChildRemoved:Connect(updateInfo)
+            end
+        end
+    end
+    
+    if player.Character then
+        updateCharacter()
+    end
+    
+    player.CharacterAdded:Connect(updateCharacter)
+    
+    return data
+end
+
+-- Remove ESP object
+function esp:remove_object(player)
+    local data = esp.players[player.Name]
+    if not data then return end
+    
+    for _, drawing in pairs(data.drawings) do
+        drawing:Remove()
+    end
+    
+    if data.objects and data.objects.holder then
+        data.objects.holder:Destroy()
+    end
+    
+    esp.players[player.Name] = nil
+end
+
+-- Refresh ESP elements
+function esp:refresh_elements()
+    for _, player in players:GetPlayers() do
+        if player == plr then continue end
+        
+        local data = esp.players[player.Name]
+        if not data then continue end
+        
+        local objects = data.objects
+        if not objects then continue end
+        
+        objects.holder.Parent = espFlags.Enabled and esp.screengui or esp.cache
+        
+        objects.name.Visible = Vars.espShowHP
+        objects.info.Visible = Vars.espShowArmor or Vars.espShowWeapon
+        objects.box_color.Enabled = Vars.espShowHP
+        objects.box_outline.Enabled = Vars.espShowHP
+        objects.healthbar_holder.Visible = Vars.espShowHP
+        objects.distance.Visible = Vars.espShowHP
+        objects.weapon.Visible = Vars.espShowWeapon
+        
+        for _, line in pairs(data.drawings) do
+            line.Color = espFlags.Colors.Skeleton
+        end
+    end
+end
+
+-- Improved ESP function for world objects
+local function ApplyESP(obj, text, color, visible, showStuds)
+    local esp = obj:FindFirstChild("NevoxESP")
+    
+    if not visible then
+        if esp then
+            esp:Destroy()
+        end
+        return
+    end
+    
+    if not esp then
+        esp = Instance.new("BillboardGui")
+        esp.Name = "NevoxESP"
+        esp.AlwaysOnTop = true
+        esp.Size = UDim2.new(0, 100, 0, 50)
+        esp.LightInfluence = 0
+        esp.Enabled = false
+        
+        local label = Instance.new("TextLabel", esp)
+        label.Name = "ESP_Label"
+        label.BackgroundTransparency = 1
+        label.Size = UDim2.new(1, 0, 1, 0)
+        label.TextColor3 = color
+        label.TextStrokeTransparency = 0
+        label.TextStrokeColor3 = Color3.new(0, 0, 0)
+        label.Font = Enum.Font.RobotoMono
+        label.TextSize = 16
+        label.TextScaled = false
+        label.TextWrapped = true
+        label.TextYAlignment = Enum.TextYAlignment.Top
+        
+        esp.Parent = obj
+    end
+    
+    if esp and esp.Enabled ~= visible then
+        esp.Enabled = visible
+    end
+    
+    if esp and visible then
+        local label = esp:FindFirstChild("ESP_Label")
+        if label then
+            local str = text
+            if showStuds and root then
+                local dist = math.floor((obj:GetPivot().Position - root.Position).Magnitude)
+                str = text .. "\n[" .. dist .. "m]"
+            end
+            
+            if label.Text ~= str then
+                label.Text = str
+            end
+        end
+    end
+end
+
+-- Cleanup function for ESP
+local function CleanupAllESP()
+    -- Clean up player ESP
+    for _, data in pairs(esp.players) do
+        if data.objects and data.objects.holder then
+            data.objects.holder.Visible = false
+        end
+    end
+    
+    -- Clean up world ESP
+    local cleanupList = {
+        workspace:FindFirstChild("Items"),
+        workspace:FindFirstChild("Critters"), 
+        workspace:FindFirstChild("Resources")
+    }
+    
+    for _, folder in ipairs(cleanupList) do
+        if folder then
+            for _, obj in ipairs(folder:GetChildren()) do
+                local espObj = obj:FindFirstChild("NevoxESP")
+                if espObj then
+                    espObj:Destroy()
+                end
+            end
+        end
+    end
+    
+    -- Clean up meteor ESP
+    for _, obj in ipairs(workspace:GetChildren()) do
+        if obj.Name == "Meteor Core" or obj.Name == "Crystal Meteor Core" then
+            local espObj = obj:FindFirstChild("MeteorESP")
+            if espObj then
+                espObj:Destroy()
+            end
+        end
+    end
+end
+
+-- Main ESP update loop
+esp.connection = RunService.RenderStepped:Connect(function()
+    if not Vars.espEnabled then 
+        esp.screengui.Enabled = false
+        return
+    end
+    
+    esp.screengui.Enabled = true
+    espFlags.Enabled = true
+    espFlags.MaxDistance = Vars.espMaxDistance
+    
+    for _, player in players:GetPlayers() do
+        if player == plr then continue end
+        
+        local data = esp.players[player.Name]
+        if not data then 
+            data = esp:create_object(player)
+            if not data then continue end
+        end
+        
+        local character = data.info.character
+        local humanoid = data.info.humanoid
+        
+        if not character or not humanoid then
+            data.objects.holder.Visible = false
+            for _, line in pairs(data.drawings) do
+                line.Visible = false
+            end
+            continue
+        end
+        
+        local rootPart = humanoid.RootPart
+        if not rootPart then
+            data.objects.holder.Visible = false
+            for _, line in pairs(data.drawings) do
+                line.Visible = false
+            end
+            continue
+        end
+        
+        local distance = (rootPart.Position - camera.CFrame.p).Magnitude
+        if distance > Vars.espMaxDistance then
+            data.objects.holder.Visible = false
+            for _, line in pairs(data.drawings) do
+                line.Visible = false
+            end
+            continue
+        end
+        
+        if not shouldShowPlayerESP(player) then
+            data.objects.holder.Visible = false
+            for _, line in pairs(data.drawings) do
+                line.Visible = false
+            end
+            continue
+        end
+        
+        local box_size, box_pos, on_screen, dist = esp:box_solve(rootPart)
+        
+        if not on_screen then
+            data.objects.holder.Visible = false
+            for _, line in pairs(data.drawings) do
+                line.Visible = false
+            end
+            continue
+        end
+        
+        data.objects.holder.Visible = true
+        data.objects.holder.Position = UDim2.new(0, box_pos.X, 0, box_pos.Y)
+        data.objects.holder.Size = UDim2.new(0, box_size.X, 0, box_size.Y)
+        
+        data.objects.distance.Text = tostring(math.round(dist)) .. "m"
+        
+        if Vars.espShowHP and humanoid then
+            local healthPercent = humanoid.Health / humanoid.MaxHealth
+            data.objects.healthbar.Size = UDim2.new(1, -2, healthPercent, -2)
+            data.objects.healthbar.Position = UDim2.new(0, 1, 1 - healthPercent, 1)
+            
+            local healthColor = espFlags.Colors.HealthLow:Lerp(espFlags.Colors.HealthHigh, healthPercent)
+            data.objects.healthbar.BackgroundColor3 = healthColor
+        end
+        
+        if Vars.espTeamColor and player.Team then
+            local teamColor = player.TeamColor.Color
+            data.objects.box_color.Color = teamColor
+            data.objects.name.TextColor3 = teamColor
+            data.objects.info.TextColor3 = teamColor
+            data.objects.distance.TextColor3 = teamColor
+            data.objects.weapon.TextColor3 = teamColor
+        else
+            local armorType = getArmorType(character)
+            local color = Color3.fromRGB(255, 255, 255)
+            
+            if armorType == "Full God" then
+                color = Color3.fromRGB(255, 215, 0)
+            elseif armorType == "God Armor" then
+                color = Color3.fromRGB(255, 165, 0)
+            elseif armorType == "Void Armor" then
+                color = Color3.fromRGB(128, 0, 128)
+            end
+            
+            data.objects.box_color.Color = color
+            data.objects.name.TextColor3 = color
+            data.objects.info.TextColor3 = color
+            data.objects.distance.TextColor3 = color
+            data.objects.weapon.TextColor3 = color
+        end
+        
+        -- Update skeleton
+        if Vars.espShowHP then
+            for i, bone in pairs(bones) do
+                local line = data.drawings[i]
+                if not line then continue end
+                
+                local originPart = character:FindFirstChild(bone[1])
+                local destinationPart = character:FindFirstChild(bone[2])
+                
+                if originPart and destinationPart then
+                    local originPos, originOnScreen = esp:get_screen_pos(originPart.Position)
+                    local destPos, destOnScreen = esp:get_screen_pos(destinationPart.Position)
+                    
+                    if originOnScreen and destOnScreen then
+                        line.Visible = true
+                        line.From = Vector2.new(originPos.X, originPos.Y)
+                        line.To = Vector2.new(destPos.X, destPos.Y)
+                        line.Color = espFlags.Colors.Skeleton
+                    else
+                        line.Visible = false
+                    end
+                else
+                    line.Visible = false
+                end
+            end
+        else
+            for _, line in pairs(data.drawings) do
+                line.Visible = false
+            end
+        end
+    end
+end)
+
+-- Initialize ESP for all players
+for _, player in players:GetPlayers() do
+    if player ~= plr then
+        esp:create_object(player)
+    end
+end
+
+-- Player added/removed events
+esp.player_added = players.PlayerAdded:Connect(function(player)
+    if player ~= plr then
+        esp:create_object(player)
+    end
+end)
+
+esp.player_removed = players.PlayerRemoving:Connect(function(player)
+    esp:remove_object(player)
+end)
+
+-- Function to toggle ESP
+local function toggleESP(enabled)
+    Vars.espEnabled = enabled
+    espFlags.Enabled = enabled
+    esp.screengui.Enabled = enabled
+    esp:refresh_elements()
+    if not enabled then
+        CleanupAllESP()
+    end
+end
+
+-- =============================================
+-- TWEEN PATH SYSTEM
+-- =============================================
+local TweenVars = {
+    Running = false,
+    Points = {},
+    SelectedIndex = 1,
+    CurrentPoint = 0,
+    GlobalSpeed = 25,
+    VisualsEnabled = true,
+    
+    IsMoving = false,
+    RubberbandCount = 0,
+    LastRubberbandTime = 0,
+    
+    VerifiedPoints = {},
+    LastStableCheck = tick(),
+    
+    ActualCycle = 0,
+    LastPointTime = 0,
+    
+    WaitDuration = 2,
+    
+    ConfigName = "NevoxPathConfig.json"
+}
+
+-- Enhanced Rubberband Detection
+local RubberbandChecker = {
+    LastPosition = root.Position,
+    LastCheck = tick(),
+    StableCounter = 0,
+    RubberbandHistory = {},
+    MaxHistory = 10
+}
+
+function RubberbandChecker:Update()
+    if not root then return false end
+    
+    local currentPos = root.Position
+    local now = tick()
+    local timeDiff = now - self.LastCheck
+    
+    if timeDiff < 0.01 then return false end
+    
+    local distance = (currentPos - self.LastPosition).Magnitude
+    local velocity = distance / timeDiff
+    
+    -- Detect rubberband (unrealistic velocity)
+    if velocity > 150 and timeDiff < 0.3 then
+        TweenVars.RubberbandCount = TweenVars.RubberbandCount + 1
+        TweenVars.LastRubberbandTime = now
+        
+        -- Add to history
+        table.insert(self.RubberbandHistory, now)
+        if #self.RubberbandHistory > self.MaxHistory then
+            table.remove(self.RubberbandHistory, 1)
+        end
+        
+        self.LastPosition = currentPos
+        self.LastCheck = now
+        self.StableCounter = 0
+        return true
+    end
+    
+    -- Check stability
+    if distance < 2 then
+        self.StableCounter = self.StableCounter + 1
+    else
+        self.StableCounter = 0
+    end
+    
+    self.LastPosition = currentPos
+    self.LastCheck = now
+    
+    return false
+end
+
+function RubberbandChecker:HasRecentRubberband(seconds)
+    local now = tick()
+    for _, timestamp in ipairs(self.RubberbandHistory) do
+        if now - timestamp < seconds then
+            return true
+        end
+    end
+    return false
+end
+
+-- Enhanced verification that accounts for rubberbands
+local function VerifyAtPoint(targetPos)
+    if not root then return false end
+    
+    local currentPos = root.Position
+    local distance = (currentPos - targetPos).Magnitude
+    
+    -- If there was a recent rubberband, don't verify
+    if RubberbandChecker:HasRecentRubberband(3) then
+        return false
+    end
+    
+    if distance < 4 then
+        return true
+    end
+    
+    local checkStart = tick()
+    local lastDistance = distance
+    
+    while tick() - checkStart < 1.0 do  -- Reduced timeout
+        if not TweenVars.Running then return false end
+        
+        if not root then return false end
+        currentPos = root.Position
+        distance = (currentPos - targetPos).Magnitude
+        
+        if distance < 6 then
+            return true
+        end
+        
+        -- If moving away, fail
+        if distance > lastDistance + 5 then
+            return false
+        end
+        
+        -- Check for rubberbands during verification
+        if RubberbandChecker:Update() then
+            return false
+        end
+        
+        lastDistance = distance
+        
+        task.wait(0.05)
+    end
+    
+    return distance < 8
+end
+
+-- Optimized Pathfinding Movement
+local Movement = {
+    Path = nil,
+    Waypoints = {},
+    CurrentWaypoint = 1,
+    ActiveTween = nil
+}
+
+function Movement:Cleanup()
+    TweenVars.IsMoving = false
+    
+    if self.ActiveTween then
+        pcall(function()
+            self.ActiveTween:Cancel()
+        end)
+        self.ActiveTween = nil
+    end
+    
+    self.Path = nil
+    self.Waypoints = {}
+    self.CurrentWaypoint = 1
+    
+    if hum and hum.Parent then
+        hum.PlatformStand = false
+        hum.Sit = false
+        hum:ChangeState(Enum.HumanoidStateType.Running)
+    end
+end
+
+function Movement:CalculatePath(startPos, targetPos)
+    if not self then return false end
+    
+    self.Path = pathService:CreatePath({
+        AgentRadius = 2,
+        AgentHeight = 5,
+        AgentCanJump = true,
+        AgentCanClimb = true,
+        WaypointSpacing = 8,
+        Costs = {
+            Water = 20
+        }
+    })
+    
+    local success, errorMessage = pcall(function()
+        self.Path:ComputeAsync(startPos, targetPos)
+    end)
+    
+    if not success then
+        return false
+    end
+    
+    if self.Path.Status == Enum.PathStatus.Success then
+        self.Waypoints = self.Path:GetWaypoints()
+        self.CurrentWaypoint = 1
+        return true
+    else
+        return false
+    end
+end
+
+function Movement:FollowPath()
+    if not self.Waypoints or #self.Waypoints == 0 then
+        return false
+    end
+    
+    local startTime = tick()
+    
+    while TweenVars.Running and TweenVars.IsMoving and self.CurrentWaypoint <= #self.Waypoints do
+        local waypoint = self.Waypoints[self.CurrentWaypoint]
+        
+        local distanceToWaypoint = (waypoint.Position - root.Position).Magnitude
+        if distanceToWaypoint < 4 then
+            self.CurrentWaypoint = self.CurrentWaypoint + 1
+            continue
+        end
+        
+        local travelTime = distanceToWaypoint / TweenVars.GlobalSpeed
+        if travelTime < 0.1 then travelTime = 0.1 end
+        
+        local targetCF = CFrame.new(waypoint.Position + Vector3.new(0, 2.5, 0))
+        local tweenInfo = TweenInfo.new(
+            travelTime,
+            Enum.EasingStyle.Linear,
+            Enum.EasingDirection.Out,
+            0,
+            false,
+            0
+        )
+        
+        self.ActiveTween = tspmo:Create(root, tweenInfo, {CFrame = targetCF})
+        self.ActiveTween:Play()
+        
+        local tweenStart = tick()
+        while self.ActiveTween and self.ActiveTween.PlaybackState == Enum.PlaybackState.Playing do
+            if tick() - tweenStart > 10 then
+                self.ActiveTween:Cancel()
+                return false
+            end
+            
+            if RubberbandChecker:Update() then
+                self.ActiveTween:Cancel()
+                return false
+            end
+            RunService.Heartbeat:Wait()
+        end
+        
+        self.ActiveTween = nil
+        self.CurrentWaypoint = self.CurrentWaypoint + 1
+        
+        if tick() - startTime > 20 then
+            return false
+        end
+    end
+    
+    return true
+end
+
+function Movement:MoveToTarget(targetPos)
+    if not TweenVars.Running or not char or not char.Parent then
+        return false
+    end
+    
+    if not root then return false end
+    
+    local startPos = root.Position
+    local distance = (targetPos - startPos).Magnitude
+    
+    if distance < 3 then
+        return true
+    end
+    
+    TweenVars.IsMoving = true
+    local moveStart = tick()
+    
+    -- Reset rubberband counter at start
+    RubberbandChecker.StableCounter = 0
+    
+    -- Try pathfinding first
+    local pathSuccess = false
+    if self:CalculatePath(startPos, targetPos) then
+        pathSuccess = self:FollowPath()
+    end
+    
+    if pathSuccess then
+        local finalDistance = (root.Position - targetPos).Magnitude
+        if finalDistance < 10 then
+            local verified = VerifyAtPoint(targetPos)
+            TweenVars.IsMoving = false
+            TweenVars.LastPointTime = tick() - moveStart
+            return verified
+        end
+    end
+    
+    -- Fallback to direct tween
+    Movement:Cleanup()
+    TweenVars.IsMoving = true
+    
+    local travelTime = distance / TweenVars.GlobalSpeed
+    if travelTime < 0.1 then travelTime = 0.1 end
+    
+    local targetCF = CFrame.new(targetPos + Vector3.new(0, 2.5, 0))
+    local tweenInfo = TweenInfo.new(
+        travelTime,
+        Enum.EasingStyle.Linear,
+        Enum.EasingDirection.Out,
+        0,
+        false,
+        0
+    )
+    
+    self.ActiveTween = tspmo:Create(root, tweenInfo, {CFrame = targetCF})
+    self.ActiveTween:Play()
+    
+    local tweenStart = tick()
+    while self.ActiveTween and self.ActiveTween.PlaybackState == Enum.PlaybackState.Playing do
+        if tick() - tweenStart > 15 then  -- Increased timeout
+            if self.ActiveTween then
+                self.ActiveTween:Cancel()
+            end
+            TweenVars.IsMoving = false
+            return false
+        end
+        
+        if RubberbandChecker:Update() then
+            if self.ActiveTween then
+                self.ActiveTween:Cancel()
+            end
+            TweenVars.IsMoving = false
+            return false
+        end
+        
+        task.wait()
+    end
+    
+    if self.ActiveTween then
+        self.ActiveTween = nil
+    end
+    TweenVars.IsMoving = false
+    TweenVars.LastPointTime = tick() - moveStart
+    
+    return VerifyAtPoint(targetPos)
+end
+
+-- Visuals System
+local VisualsPath = {
+    Container = nil
+}
+
+function VisualsPath:Clear()
+    if self.Container then
+        self.Container:Destroy()
+        self.Container = nil
+    end
+end
+
+function VisualsPath:Refresh()
+    self:Clear()
+    
+    if not TweenVars.VisualsEnabled or #TweenVars.Points == 0 then
+        return
+    end
+    
+    self.Container = Instance.new("Folder")
+    self.Container.Name = "NevoxPathVisuals"
+    self.Container.Parent = workspace
+    
+    for i, point in ipairs(TweenVars.Points) do
+        if not point or not point.pos then continue end
+        
+        local part = Instance.new("Part")
+        part.Name = "Point_" .. i
+        part.Shape = Enum.PartType.Ball
+        part.Size = Vector3.new(2, 2, 2)
+        
+        if typeof(point.pos) == "Vector3" then
+            part.Position = point.pos
+        else
+            continue
+        end
+        
+        part.Anchored = true
+        part.CanCollide = false
+        part.Material = Enum.Material.Neon
+        part.Transparency = 0.3
+        
+        if i == TweenVars.CurrentPoint then
+            part.Color = Color3.fromRGB(0, 255, 0)
+        elseif TweenVars.VerifiedPoints[i] then
+            part.Color = Color3.fromRGB(0, 200, 0)
+        elseif i == TweenVars.SelectedIndex then
+            part.Color = Color3.fromRGB(255, 255, 0)
+        else
+            part.Color = Color3.fromRGB(0, 200, 255)
+        end
+        
+        local billboard = Instance.new("BillboardGui")
+        billboard.Size = UDim2.new(0, 100, 0, 30)
+        billboard.AlwaysOnTop = true
+        billboard.StudsOffset = Vector3.new(0, 3, 0)
+        billboard.Parent = part
+        
+        local label = Instance.new("TextLabel")
+        label.Size = UDim2.new(1, 0, 1, 0)
+        label.BackgroundTransparency = 1
+        label.TextColor3 = part.Color
+        label.Text = "Point " .. i
+        
+        if point.actions and #point.actions > 0 then
+            local waitCount = 0
+            for _, action in ipairs(point.actions) do
+                if action.type == "Wait" then waitCount = waitCount + 1 end
+            end
+            
+            if waitCount > 0 then
+                label.Text = label.Text .. " (Waitx" .. waitCount .. ")"
+            end
+        end
+        
+        label.Font = Enum.Font.RobotoMono
+        label.TextSize = 14
+        label.Parent = billboard
+        
+        part.Parent = self.Container
+    end
+end
+
+-- Point Management
+local function UpdatePointsDropdown()
+    local items = {}
+    
+    for i, point in ipairs(TweenVars.Points) do
+        if point then
+            local text = "Point " .. i
+            
+            if point.actions and #point.actions > 0 then
+                local waitCount = 0
+                for _, action in ipairs(point.actions) do
+                    if action.type == "Wait" then waitCount = waitCount + 1 end
+                end
+                
+                if waitCount > 0 then
+                    text = text .. " (Waitx" .. waitCount .. ")"
+                end
+            end
+            
+            table.insert(items, text)
+        end
+    end
+    
+    return #items > 0 and items or {"No Points"}
+end
+
+-- Action Execution
+local function ExecutePointActions(pointIndex)
+    local point = TweenVars.Points[pointIndex]
+    if not point or not point.actions then return end
+    
+    for _, action in ipairs(point.actions) do
+        if not TweenVars.Running then break end
+        
+        if action.type == "Wait" then
+            local duration = action.duration or TweenVars.WaitDuration
+            local waitEnd = tick() + duration
+            
+            while TweenVars.Running and tick() < waitEnd do
+                task.wait(0.5)
+            end
+        end
+    end
+end
+
+-- Main Execution Loop
+local function MainLoop()
+    if #TweenVars.Points == 0 then
+        return
+    end
+    
+    while TweenVars.Running do
+        local cycleStart = tick()
+        TweenVars.VerifiedPoints = {}  -- Clear verification status each cycle
+        
+        for i = 1, #TweenVars.Points do
+            if not TweenVars.Running then break end
+            
+            local point = TweenVars.Points[i]
+            if not point or not point.pos then
+                continue
+            end
+            
+            TweenVars.CurrentPoint = i
+            VisualsPath:Refresh()
+            
+            local attempts = 0
+            local reachedPoint = false
+            
+            while TweenVars.Running and attempts < 3 and not reachedPoint do
+                attempts = attempts + 1
+                
+                reachedPoint = Movement:MoveToTarget(point.pos)
+                
+                -- Check if rubberbanded during movement
+                if reachedPoint and TweenVars.RubberbandCount > 0 and 
+                   tick() - TweenVars.LastRubberbandTime < 2 then
+                    -- If rubberbanded recently, don't verify
+                    reachedPoint = false
+                    TweenVars.VerifiedPoints[i] = nil  -- Unverify point
+                end
+                
+                if not reachedPoint and attempts < 3 then
+                    task.wait(1)
+                end
+            end
+            
+            if reachedPoint then
+                -- Only verify if no recent rubberband
+                if tick() - TweenVars.LastRubberbandTime > 2 then
+                    TweenVars.VerifiedPoints[i] = true
+                end
+                
+                if point.actions and #point.actions > 0 then
+                    ExecutePointActions(i)
+                end
+                
+                task.wait(0.3)
+            else
+                TweenVars.VerifiedPoints[i] = nil  -- Ensure unverified
+                task.wait(0.5)
+            end
+        end
+        
+        TweenVars.ActualCycle = tick() - cycleStart
+        TweenVars.CurrentPoint = 0
+        VisualsPath:Refresh()
+        
+        if TweenVars.Running then
+            task.wait(0.5)
+        end
+    end
+end
+
+-- Auto Load/Save System
+local function SavePathConfig()
+    local cleanPoints = {}
+    for i, point in ipairs(TweenVars.Points) do
+        if point and point.pos and typeof(point.pos) == "Vector3" then
+            table.insert(cleanPoints, {
+                pos = {
+                    X = point.pos.X,
+                    Y = point.pos.Y,
+                    Z = point.pos.Z
+                },
+                actions = point.actions or {}
+            })
+        end
+    end
+    
+    local data = {
+        points = cleanPoints,
+        speed = TweenVars.GlobalSpeed,
+        waitDuration = TweenVars.WaitDuration
+    }
+    
+    local json = HttpService:JSONEncode(data)
+    
+    if writefile then
+        pcall(function()
+            writefile(TweenVars.ConfigName, json)
+        end)
+    end
+end
+
+local function LoadPathConfig()
+    if readfile and isfile(TweenVars.ConfigName) then
+        pcall(function()
+            local content = readfile(TweenVars.ConfigName)
+            local data = HttpService:JSONDecode(content)
+            
+            TweenVars.Points = {}
+            
+            if data.points then
+                for _, pointData in ipairs(data.points) do
+                    if pointData.pos and pointData.pos.X and pointData.pos.Y and pointData.pos.Z then
+                        table.insert(TweenVars.Points, {
+                            pos = Vector3.new(pointData.pos.X, pointData.pos.Y, pointData.pos.Z),
+                            actions = pointData.actions or {}
+                        })
+                    end
+                end
+            end
+            
+            if data.speed then TweenVars.GlobalSpeed = data.speed end
+            if data.waitDuration then TweenVars.WaitDuration = data.waitDuration end
+            
+        end)
+    end
+end
+
+LoadPathConfig()
+
+-- =============================================
+-- FREE CAM SYSTEM
+-- =============================================
+RunService.RenderStepped:Connect(function(dt)
+    if Vars.freeCamEnabled then
+        if not Vars.IS_MOBILE then
+            if uis:IsMouseButtonPressed(Enum.UserInputType.MouseButton2) then
+                uis.MouseBehavior = Enum.MouseBehavior.LockCurrentPosition
+                local delta = uis:GetMouseDelta()
+                Vars.rotY = Vars.rotY - (delta.X * Vars.sensitivity * 0.01)
+                Vars.rotX = math.clamp(Vars.rotX - (delta.Y * Vars.sensitivity * 0.01), -math.rad(80), math.rad(80))
+            else
+                uis.MouseBehavior = Enum.MouseBehavior.Default
+            end
+        else
+            local touches = uis:GetTouches()
+            if #touches >= 2 then
+                local touch1 = touches[1]
+                local touch2 = touches[2]
+                local delta = (touch1.Delta + touch2.Delta) * 0.5
+                Vars.rotY = Vars.rotY - (delta.X * Vars.sensitivity * 0.01)
+                Vars.rotX = math.clamp(Vars.rotX - (delta.Y * Vars.sensitivity * 0.01), -math.rad(80), math.rad(80))
+            end
+        end
+        
+        camera.CFrame = CFrame.new(camera.CFrame.Position) * CFrame.Angles(0, Vars.rotY, 0) * CFrame.Angles(Vars.rotX, 0, 0)
+        
+        local movement = Vector3.new(0, 0, 0)
+        local lookV = camera.CFrame.LookVector
+        local rightV = camera.CFrame.RightVector
+        
+        if not Vars.IS_MOBILE then
+            if uis:IsKeyDown(Enum.KeyCode.W) then movement += lookV end
+            if uis:IsKeyDown(Enum.KeyCode.S) then movement -= lookV end
+            if uis:IsKeyDown(Enum.KeyCode.A) then movement -= rightV end
+            if uis:IsKeyDown(Enum.KeyCode.D) then movement += rightV end
+            if uis:IsKeyDown(Enum.KeyCode.E) then movement += Vector3.new(0, 1, 0) end
+            if uis:IsKeyDown(Enum.KeyCode.Q) then movement -= Vector3.new(0, 1, 0) end
+        end
+        
+        local multiplier = (not Vars.IS_MOBILE and uis:IsKeyDown(Enum.KeyCode.LeftShift)) and 3 or 1
+        
+        if movement.Magnitude > 0 then
+            camera.CFrame = camera.CFrame + (movement.Unit * Vars.freeCamSpeed * multiplier)
+        end
+    end
+end)
+
+-- =============================================
+-- TELEPORT TO VOID
+-- =============================================
+local function TeleportToVoid()
+    local PlaceID = 11879754496
+    if Vars.IS_MOBILE then
+        local success, result = pcall(function()
+            TeleportService:Teleport(PlaceID, plr)
+        end)
+        
+        if not success then
+            TeleportService:Teleport(PlaceID, plr)
+        end
+    else
+        TeleportService:Teleport(PlaceID, plr)
+    end
+end
+
+-- =============================================
+-- UI SETUP
+-- =============================================
+
+Window:Category("Main Shit")
+local MainPage = Window:Page({Name = "Main", Icon = "134236649319095"})
+local CombatPage = Window:Page({Name = "Combat", Icon = "100050851789190"})
+local ESPPage = Window:Page({Name = "Visuals", Icon = "138827881557940", Columns = 2})
+
+Window:Category("Misc")
+local FarmingPage = Window:Page({Name = "Farming", Icon = "123554105934637"})
+local TweenPage = Window:Page({Name = "Tween", Icon = "123554105934637"})
+local Misc2Page = Window:Page({Name = "Misc", Icon = "134236649319095"})
+local PickupPage = Window:Page({Name = "Pickup", Icon = "108839695397679"})
+
+Window:Category("Settings")
+local SettingsPage = Library:CreateSettingsPage(Window)
+
+-- =============================================
+-- MAIN PAGE SECTIONS
+-- =============================================
+local PlayerSection = MainPage:Section({Name = "Player Stats", Side = 1})
+
+local wsToggle = PlayerSection:Toggle({
+    Name = "Walkspeed",
+    Default = false,
+    Callback = function(v) updateWalkspeed(v) end
+})
+
+local wsSlider = PlayerSection:Slider({
+    Name = "Walkspeed Value",
+    Min = 10,
+    Max = 24,
+    Suffix = "studs",
+    Default = 16,
+    Decimals = 1,
+    Callback = function(v) 
+        Vars.walkSpeedValue = v
+        if wsToggle:Get() then 
+            hum.WalkSpeed = v 
+        end 
+    end
+})
+
+local jpToggle = PlayerSection:Toggle({
+    Name = "JumpPower",
+    Default = false,
+    Callback = function(v) updateJumpPower(v) end
+})
+
+local jpSlider = PlayerSection:Slider({
+    Name = "JumpPower Value",
+    Min = 30,
+    Max = 80,
+    Suffix = "power",
+    Default = 50,
+    Decimals = 1,
+    Callback = function(v) 
+        Vars.jumpPowerValue = v
+        if jpToggle:Get() then 
+            hum.JumpPower = v 
+        end 
+    end
+})
+
+local hhToggle = PlayerSection:Toggle({
+    Name = "HipHeight",
+    Default = false,
+    Callback = function(v) updateHipHeight(v) end
+})
+
+local hhSlider = PlayerSection:Slider({
+    Name = "HipHeight Value",
+    Min = 0.1,
+    Max = 500,
+    Suffix = "studs",
+    Default = 2,
+    Decimals = 1,
+    Callback = function(v) 
+        Vars.hipHeightValue = v
+        if hhToggle:Get() then 
+            hum.HipHeight = v 
+        end 
+    end
+})
+
+PlayerSection:Toggle({
+    Name = "No Mountain Slip",
+    Default = false,
+    Callback = function(v) updateNoSlip(v) end
+})
+
+PlayerSection:Toggle({
+    Name = "Double Jump",
+    Default = false,
+    Callback = function(v) updateDoubleJump(v) end
+})
+
+local TeleportSection = MainPage:Section({Name = "Teleport", Side = 2})
+
+TeleportSection:Button({
+    Name = "Teleport To Void", 
+    Callback = function()
+        TeleportToVoid()
+    end
+})
+
+local DoorSection = MainPage:Section({Name = "Doors", Side = 2})
+
+DoorSection:Toggle({
+    Name = "Remove Hut Doors", 
+    Default = false,
+    Callback = function(v) 
+        if v then
+            HandleDoors("Hut", true)
+        else
+            HandleDoors("Hut", false)
+        end
+    end
+})
+
+DoorSection:Toggle({
+    Name = "Remove Gate Doors", 
+    Default = false,
+    Callback = function(v) 
+        Vars.gateToggleEnabled = v
+        local dep = workspace:FindFirstChild("Deployables")
+        if not dep then return end
+        
+        if v then
+            for _, item in ipairs(dep:GetChildren()) do
+                if item:IsA("Model") and item.Name:find("Gate") then
+                    local door = item:FindFirstChild("Door")
+                    if door then 
+                        Vars.removedGateDoors[door] = item
+                        door.Parent = nil 
+                    end
+                end
+            end
+        else
+            for door, originalParent in pairs(Vars.removedGateDoors) do
+                if originalParent and originalParent.Parent then
+                    door.Parent = originalParent
+                end
+            end
+            Vars.removedGateDoors = {}
+        end
+    end
+})
+
+local FreeCamSection = MainPage:Section({Name = "Free Cam", Side = 2})
+
+FreeCamSection:Toggle({
+    Name = "Free Camera",
+    Default = false,
+    Callback = function(v)
+        Vars.freeCamEnabled = v
+        if v then
+            camera.CameraType = Enum.CameraType.Scriptable
+            local char = plr.Character
+            if char and char:FindFirstChild("HumanoidRootPart") then
+                char.HumanoidRootPart.Anchored = true
+            end
+            local look = camera.CFrame.LookVector
+            Vars.rotX = math.asin(look.Y)
+            Vars.rotY = math.atan2(-look.X, -look.Z)
+        else
+            camera.CameraType = Enum.CameraType.Custom
+            local char = plr.Character
+            if char and char:FindFirstChild("HumanoidRootPart") then
+                char.HumanoidRootPart.Anchored = false
+            end
+            if uis.MouseBehavior == Enum.MouseBehavior.LockCurrentPosition then
+                uis.MouseBehavior = Enum.MouseBehavior.Default
+            end
+        end
+    end
+})
+
+FreeCamSection:Slider({
+    Name = "Free Cam Speed",
+    Min = 1,
+    Max = 5,
+    Suffix = "speed",
+    Default = 1,
+    Decimals = 1,
+    Callback = function(v) Vars.freeCamSpeed = v end
+})
+
+local LogSection = MainPage:Section({Name = "Bloodfruit Tracker", Side = 2})
+
+LogSection:Textbox({
+    Name = "Webhook URL",
+    Default = "",
+    Placeholder = "Webhook Url",
+    Callback = function(v) Vars.webhookUrl = v end
+})
+
+local function getBloodfruitCount()
+    local success, result = pcall(function()
+        local gui = plr.PlayerGui.MainGui.RightPanel.Inventory.List
+        local bloodfruit = gui:FindFirstChild("Bloodfruit")
+        if not bloodfruit then return 0 end
+        local text = bloodfruit.QuantityImage.QuantityText.Text
+        return tonumber((text:gsub("%D", "")))
+    end)
+    return success and result or 0
+end
+
+-- =============================================
+-- COMBAT PAGE SECTIONS
+-- =============================================
+local CombatSection = CombatPage:Section({Name = "Combat", Side = 1})
+
+CombatSection:Toggle({
+    Name = "Kill Aura",
+    Default = false,
+    Callback = function(v) Vars.killAuraEnabled = v end
+})
+
+CombatSection:Slider({
+    Name = "Kill Aura Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 8,
+    Decimals = 1,
+    Callback = function(v) Vars.killAuraRange = v end
+})
+
+local AutoHealSection = CombatPage:Section({Name = "Auto Heal & Eat", Side = 2})
+
+AutoHealSection:Toggle({
+    Name = "Auto Heal",
+    Default = false,
+    Callback = function(v) Vars.autoHealEnabled = v end
+})
+
+AutoHealSection:Dropdown({
+    Name = "Heal Fruit",
+    Default = "Bloodfruit",
+    Items = {"Bloodfruit","Bluefruit","Lemon","Coconut","Jelly","Banana","Orange","Berry","Oddberry","Strangefruit","Strawberry","Sunfruit","Pumpkin","Prickly Pear","Apple","Barley","Cloudberry","Carrot","Snow Berry","Cloudfruit"},
+    Callback = function(v) Vars.autoHealFruit = v end
+})
+
+AutoHealSection:Slider({
+    Name = "Heal Below %",
+    Min = 1,
+    Max = 100,
+    Suffix = "%",
+    Default = 90,
+    Decimals = 1,
+    Callback = function(v) Vars.autoHealThreshold = v end
+})
+
+AutoHealSection:Slider({
+    Name = "Heal Speed (CPS)",
+    Min = 1,
+    Max = 240,
+    Suffix = "cps",
+    Default = 20,
+    Decimals = 1,
+    Callback = function(v) 
+        Vars.healSpeedCPS = v
+        Vars.healClickDelay = 1 / v
+    end
+})
+
+AutoHealSection:Slider({
+    Name = "Click Delay (ms)",
+    Min = 1,
+    Max = 100,
+    Suffix = "ms",
+    Default = 1,
+    Decimals = 1,
+    Callback = function(v) 
+        Vars.healClickDelay = v / 1000
+    end
+})
+
+AutoHealSection:Toggle({
+    Name = "Auto Eat",
+    Default = false,
+    Callback = function(v) Vars.autoEatEnabled = v end
+})
+
+AutoHealSection:Dropdown({
+    Name = "Eat Fruit",
+    Default = "Coconut",
+    Items = {"Coconut","Bloodfruit","Bluefruit","Lemon","Jelly","Banana","Orange","Berry","Oddberry","Strangefruit","Strawberry","Sunfruit","Pumpkin","Prickly Pear","Apple","Barley","Cloudberry","Carrot","Snow Berry","Cloudfruit"},
+    Callback = function(v) Vars.autoEatFruit = v end
+})
+
+AutoHealSection:Slider({
+    Name = "Eat Below %",
+    Min = 1,
+    Max = 100,
+    Suffix = "%",
+    Default = 90,
+    Decimals = 1,
+    Callback = function(v) Vars.autoEatThreshold = v end
+})
+
+-- =============================================
+-- PICKUP PAGE SECTIONS
+-- =============================================
+local PickupSection = PickupPage:Section({Name = "Auto Pickup", Side = 1})
+
+PickupSection:Toggle({
+    Name = "Auto Pickup",
+    Default = false,
+    Callback = function(v) Vars.autoPickupEnabled = v end
+})
+
+PickupSection:Toggle({
+    Name = "Chest Pickup",
+    Default = false,
+    Callback = function(v) Vars.chestPickupEnabled = v end
+})
+
+PickupSection:Slider({
+    Name = "Pickup Range",
+    Min = 1,
+    Max = 35,
+    Suffix = "studs",
+    Default = 40,
+    Decimals = 1,
+    Callback = function(v) Vars.pickupRange = v end
+})
+
+local allItems = {
+    "ALL ITEMS",
+    "Wood", "Log", "Stone", "Iron", "Gold", "Bloodfruit", "Bluefruit", "Lemon", "Strawberry", 
+    "Adurite", "Coin", "Essence", "Crystal Chunk", "Leaves", "Hide", "Steel", "Magnetite", 
+    "Pink Diamond", "Emerald", "Void Shard", "Jelly", "Ice Cube", "Coal", "Coconut",
+    "Banana", "Orange", "Berry", "Oddberry", "Strangefruit", "Strawberry", "Sunfruit", "Pumpkin",
+    "Prickly Pear", "Apple", "Barley", "Cloudberry", "Carrot", "Snow Berry", "Cloudfruit"
+}
+
+PickupSection:Dropdown({
+    Name = "Items to Pickup",
+    Items = allItems,
+    Multi = true,
+    Callback = function(Value)
+        Vars.selectedItems = {}
+        Vars.PickAllMode = false
+        
+        if type(Value) == "table" then
+            for _, itemName in ipairs(Value) do
+                if itemName == "ALL ITEMS" then
+                    Vars.PickAllMode = true
+                else
+                    Vars.selectedItems[itemName] = true
+                end
+            end
+        end
+    end
+})
+
+PickupSection:Toggle({
+    Name = "Custom Item Pickup",
+    Default = false,
+    Callback = function(v) Vars.customPickupEnabled = v end
+})
+
+PickupSection:Textbox({
+    Name = "Custom Item Name",
+    Default = "",
+    Placeholder = "Enter item name...",
+    Callback = function(v) Vars.customPickupText = v end
+})
+
+local DropSection = PickupPage:Section({Name = "Auto Drop", Side = 2})
+
+DropSection:Toggle({
+    Name = "Auto Drop",
+    Default = false,
+    Callback = function(v) Vars.autoDropEnabled = v end
+})
+
+DropSection:Dropdown({
+    Name = "Select Item to Drop",
+    Default = "All",
+    Items = {"All", "Bloodfruit", "Bluefruit", "Lemon", "Coconut", "Jelly", "Banana", "Orange", "Berry", "Oddberry", "Strangefruit", "Strawberry", "Sunfruit", "Pumpkin", "Prickly Pear", "Apple", "Barley", "Cloudberry", "Carrot", "Snow Berry", "Cloudfruit"},
+    Callback = function(v) Vars.dropItem = v end
+})
+
+DropSection:Toggle({
+    Name = "Auto Drop Custom",
+    Default = false,
+    Callback = function(v) Vars.autoDropCustomEnabled = v end
+})
+
+DropSection:Textbox({
+    Name = "Custom Item",
+    Default = "Bloodfruit",
+    Placeholder = "...",
+    Callback = function(v) Vars.customDropItem = v end
+})
+
+-- =============================================
+-- FARMING PAGE SECTIONS
+-- =============================================
+-- Aura Section (Optimized)
+local AuraSection = FarmingPage:Section({Name = "Auras", Side = 1})
+
+AuraSection:Toggle({
+    Name = "Resource Aura",
+    Default = false,
+    Callback = function(v) Vars.resourceAuraEnabled = v end
+})
+
+AuraSection:Slider({
+    Name = "Resource Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 20,
+    Decimals = 1,
+    Callback = function(v) Vars.resourceRange = v end
+})
+
+AuraSection:Toggle({
+    Name = "Critter Aura",
+    Default = false,
+    Callback = function(v) Vars.critterAuraEnabled = v end
+})
+
+AuraSection:Slider({
+    Name = "Critter Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 20,
+    Decimals = 1,
+    Callback = function(v) Vars.critterRange = v end
+})
+
+AuraSection:Toggle({
+    Name = "Deployable Aura",
+    Default = false,
+    Callback = function(v) Vars.deployableAuraEnabled = v end
+})
+
+AuraSection:Slider({
+    Name = "Deployable Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 20,
+    Decimals = 1,
+    Callback = function(v) Vars.deployableRange = v end
+})
+
+AuraSection:Toggle({
+    Name = "Rubble Aura",
+    Default = false,
+    Callback = function(v) Vars.rubbleAuraEnabled = v end
+})
+
+AuraSection:Slider({
+    Name = "Rubble Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 20,
+    Decimals = 1,
+    Callback = function(v) Vars.rubbleRange = v end
+})
+
+local AutoFarmSection = FarmingPage:Section({Name = "Auto Farming", Side = 1})
+
+AutoFarmSection:Dropdown({
+    Name = "Select Fruit",
+    Default = "Bloodfruit",
+    Items = {"Bloodfruit", "Bluefruit", "Lemon", "Mango", "Coconut", "Jelly", "Banana", "Orange", "Berry", "Oddberry", "Strangefruit", "Strawberry", "Sunfruit", "Pumpkin", "Prickly Pear", "Apple", "Cloudberry", "Carrot", "Cloudfruit"},
+    Callback = function(v) Vars.selectedFruit = v end
+})
+
+AutoFarmSection:Toggle({
+    Name = "Auto Plant",
+    Default = false,
+    Callback = function(v) Vars.plantToggle = v end
+})
+
+AutoFarmSection:Slider({
+    Name = "Plant Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 30,
+    Decimals = 1,
+    Callback = function(v) Vars.plantRange = v end
+})
+
+AutoFarmSection:Toggle({
+    Name = "Auto Harvest",
+    Default = false,
+    Callback = function(v) Vars.harvestToggle = v end
+})
+
+AutoFarmSection:Slider({
+    Name = "Harvest Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 30,
+    Decimals = 1,
+    Callback = function(v) Vars.harvestRange = v end
+})
+
+AutoFarmSection:Toggle({
+    Name = "Tween to Plant Box",
+    Default = false,
+    Callback = function(v) 
+        Vars.tweenPlantBoxEnabled = v
+        if Vars.currentTween then
+            Vars.currentTween:Cancel()
+            Vars.currentTween = nil
+        end
+    end
+})
+
+AutoFarmSection:Toggle({
+    Name = "Tween to Bush + Plant Box",
+    Default = false,
+    Callback = function(v) 
+        Vars.tweenBushEnabled = v
+        if Vars.currentTween then
+            Vars.currentTween:Cancel()
+            Vars.currentTween = nil
+        end
+    end
+})
+
+AutoFarmSection:Slider({
+    Name = "Tween Range",
+    Min = 1,
+    Max = 250,
+    Suffix = "studs",
+    Default = 250,
+    Decimals = 1,
+    Callback = function(v) Vars.tweenRange = v end
+})
+
+AutoFarmSection:Slider({
+    Name = "Tween Speed",
+    Min = 5,
+    Max = 21,
+    Suffix = "studs/s",
+    Default = 15,
+    Decimals = 1,
+    Callback = function(v) Vars.tweenSpeed = v end
+})
+
+local GoldFarmSection = FarmingPage:Section({Name = "Gold Farm Shit", Side = 2})
+
+GoldFarmSection:Toggle({
+    Name = "Gold Farm",
+    Default = false,
+    Callback = function(v) 
+        Vars.goldFarmEnabled = v 
+        if not v and Vars.activeGoldTween then 
+            Vars.activeGoldTween:Cancel() 
+            Vars.activeGoldTween = nil
+        end
+    end
+})
+
+GoldFarmSection:Slider({
+    Name = "Gold Farm Speed",
+    Min = 14,
+    Max = 21,
+    Suffix = "speed",
+    Default = 16,
+    Decimals = 1,
+    Callback = function(v) Vars.goldTweenSpeed = v end
+})
+
+GoldFarmSection:Toggle({
+    Name = "Auto Pickup Ice",
+    Default = false,
+    Callback = function(v) Vars.icePickupToggle = v end
+})
+
+local CrystalFarmSection = FarmingPage:Section({Name = "Crystal Farm", Side = 2})
+
+CrystalFarmSection:Toggle({
+    Name = "Crystal Farm",
+    Default = false,
+    Callback = function(v) 
+        Vars.crystalFarmEnabled = v 
+        if not v and Vars.currentTween then 
+            Vars.currentTween:Cancel()
+            Vars.currentTween = nil
+        end
+    end
+})
+
+CrystalFarmSection:Slider({
+    Name = "Crystal Farm Speed",
+    Min = 14,
+    Max = 21,
+    Suffix = "speed",
+    Default = 16,
+    Decimals = 1,
+    Callback = function(v) Vars.crystalTweenSpeed = v end
+})
+
+local QueenAntSection = FarmingPage:Section({Name = "Queen Ant Farm", Side = 2})
+
+QueenAntSection:Toggle({
+    Name = "Auto Hit Queen Ant",
+    Default = false,
+    Callback = function(v) Vars.queenAntEnabled = v end
+})
+
+QueenAntSection:Toggle({
+    Name = "Auto Hit Queen Ant Servants",
+    Default = false,
+    Callback = function(v) Vars.queenServantEnabled = v end
+})
+
+local MiscSection = FarmingPage:Section({Name = "Misc", Side = 2})
+
+MiscSection:Toggle({
+    Name = "Auto Hut",
+    Default = false,
+    Callback = function(v) 
+        Vars.hutToggle = v 
+    end
+})
+
+MiscSection:Toggle({
+    Name = "Auto Campfire",
+    Default = false,
+    Callback = function(v) 
+        Vars.campfireToggle = v 
+    end
+})
+
+MiscSection:Toggle({
+    Name = "Plant Box Ground",
+    Default = false,
+    Callback = function(v) Vars.plantBoxToggle = v end
+})
+
+MiscSection:Toggle({
+    Name = "Essence -> Chest 1",
+    Default = false,
+    Callback = function(v)
+        Vars.essenceToggle = v
+    end
+})
+
+MiscSection:Toggle({
+    Name = "Magnetite -> Chest 2",
+    Default = false,
+    Callback = function(v)
+        Vars.magToggle = v
+    end
+})
+
+MiscSection:Toggle({
+    Name = "Raw Meat -> Chest 3",
+    Default = false,
+    Callback = function(v)
+        Vars.rawMeatToggle = v
+    end
+})
+
+MiscSection:Toggle({
+    Name = "Open All Chests",
+    Default = false,
+    Callback = function(v)
+        Vars.removeLids = v
+        ToggleLids(v)
+    end
+})
+
+-- =============================================
+-- MISC 2 PAGE SECTIONS
+-- =============================================
+-- Auto Coin Press Section
+local AutoCoinPressSection = Misc2Page:Section({Name = "Auto Coin Press", Side = 1})
+
+AutoCoinPressSection:Toggle({
+    Name = "Enabled",
+    Default = false,
+    Callback = function(v)
+        Misc2Vars.autoCoinPressEnabled = v
+    end
+})
+
+AutoCoinPressSection:Slider({
+    Name = "Range",
+    Min = 1,
+    Max = 20,
+    Suffix = "studs",
+    Default = 20,
+    Decimals = 1,
+    Callback = function(v)
+        Misc2Vars.coinPressRange = v
+    end
+})
+
+AutoCoinPressSection:Slider({
+    Name = "Speed",
+    Min = 0,
+    Max = 0.5,
+    Suffix = "sec",
+    Default = 0,
+    Decimals = 0.01,
+    Callback = function(v)
+        Misc2Vars.coinPressSpeed = v
+    end
+})
+
+-- Auto Buy Section
+local AutoBuySection = Misc2Page:Section({Name = "Auto Buy", Side = 1})
+
+AutoBuySection:Toggle({
+    Name = "Enabled",
+    Default = false,
+    Callback = function(v)
+        Misc2Vars.autoBuyEnabled = v
+    end
+})
+
+AutoBuySection:Slider({
+    Name = "Buy Speed",
+    Min = 0,
+    Max = 0.5,
+    Suffix = "sec",
+    Default = 0,
+    Decimals = 0.001,
+    Callback = function(v)
+        Misc2Vars.buySpeed = v
+    end
+})
+
+AutoBuySection:Dropdown({
+    Name = "Select Item to Buy",
+    Default = "Gold",
+    Items = {
+        "Gold","Crystal Chunk","Iron","Stone","BloodFruit","Log","Steel"
+    },
+    Callback = function(v)
+        Misc2Vars.selectedBuyItem = v
+    end
+})
+
+AutoBuySection:Toggle({
+    Name = "Use Custom Item",
+    Default = false,
+    Callback = function(v)
+        Misc2Vars.useCustomBuyItem = v
+    end
+})
+
+AutoBuySection:Textbox({
+    Name = "Custom Item",
+    Default = "",
+    Placeholder = "idk fuck u",
+    Callback = function(v)
+        Misc2Vars.customBuyItem = v
+    end
+})
+
+-- Auto Craft Section
+local AutoCraftSection = Misc2Page:Section({Name = "Auto Craft", Side = 2})
+
+AutoCraftSection:Toggle({
+    Name = "Enabled",
+    Default = false,
+    Callback = function(v)
+        Misc2Vars.autoCraftEnabled = v
+    end
+})
+
+AutoCraftSection:Slider({
+    Name = "Craft Speed",
+    Min = 0,
+    Max = 0.5,
+    Suffix = "sec",
+    Default = 0,
+    Decimals = 0.001,
+    Callback = function(v)
+        Misc2Vars.craftSpeed = v
+    end
+})
+
+AutoCraftSection:Dropdown({
+    Name = "Select Item to Craft",
+    Default = "Arrow",
+    Items = {
+        "Arrow","God Halo","God Chestplate","God Legs","God Rock"
+    },
+    Callback = function(v)
+        Misc2Vars.selectedCraftItem = v
+    end
+})
+
+AutoCraftSection:Toggle({
+    Name = "Use Custom Item",
+    Default = false,
+    Callback = function(v)
+        Misc2Vars.useCustomCraftItem = v
+    end
+})
+
+AutoCraftSection:Textbox({
+    Name = "Custom Item Name",
+    Default = "",
+    Placeholder = "Fuck u again",
+    Callback = function(v)
+        Misc2Vars.customCraftItem = v
+    end
+})
+
+-- =============================================
+-- ESP PAGE SECTIONS
+-- =============================================
+local PlayerESPSection = ESPPage:Section({Name = "Player ESP", Side = 1})
+
+PlayerESPSection:Toggle({
+    Name = "Enable Player ESP",
+    Default = false,
+    Callback = function(v) 
+        toggleESP(v)
+    end
+})
+
+PlayerESPSection:Toggle({
+    Name = "Show HP",
+    Default = true,
+    Callback = function(v) 
+        Vars.espShowHP = v
+        esp:refresh_elements()
+    end
+})
+
+PlayerESPSection:Toggle({
+    Name = "Show Armor",
+    Default = true,
+    Callback = function(v) 
+        Vars.espShowArmor = v
+        esp:refresh_elements()
+    end
+})
+
+PlayerESPSection:Toggle({
+    Name = "Show Weapon",
+    Default = true,
+    Callback = function(v) 
+        Vars.espShowWeapon = v
+        esp:refresh_elements()
+    end
+})
+
+PlayerESPSection:Toggle({
+    Name = "Team Color",
+    Default = true,
+    Callback = function(v) 
+        Vars.espTeamColor = v
+        esp:refresh_elements()
+    end
+})
+
+PlayerESPSection:Slider({
+    Name = "Max Distance",
+    Min = 0,
+    Max = 5000,
+    Suffix = "m",
+    Default = 2500,
+    Decimals = 1,
+    Callback = function(v) Vars.espMaxDistance = v end
+})
+
+PlayerESPSection:Dropdown({
+    Name = "Filter Type",
+    Items = {"All Players", "God Armor", "Void Armor", "Custom", "God + Void"},
+    Default = "All Players",
+    Callback = function(v)
+        if v == "All Players" then
+            Vars.espArmorMode = "All"
+        elseif v == "God Armor" then
+            Vars.espArmorMode = "God"
+        elseif v == "Void Armor" then
+            Vars.espArmorMode = "Void"
+        elseif v == "Custom" then
+            Vars.espArmorMode = "Custom"
+        elseif v == "God + Void" then
+            Vars.espArmorMode = "God+Void"
+        end
+    end
+})
+
+PlayerESPSection:Textbox({
+    Name = "Custom Armor Filter",
+    Placeholder = "Enter armor name",
+    Callback = function(v)
+        Vars.espCustomArmorText = v
+    end
+})
+
+local WorldItemsSection = ESPPage:Section({Name = "Dropped Items ESP", Side = 1})
+
+WorldItemsSection:Toggle({
+    Name = "Enabled",
+    Default = false,
+    Callback = function(v) 
+        Vars.WorldESP.Items.Enabled = v 
+        if not v then
+            local items = workspace:FindFirstChild("Items")
+            if items then
+                for _, item in ipairs(items:GetChildren()) do
+                    local esp = item:FindFirstChild("NevoxESP")
+                    if esp then esp:Destroy() end
+                end
+            end
+        end
+    end
+})
+
+WorldItemsSection:Slider({
+    Name = "Range",
+    Min = 50,
+    Max = 5000,
+    Default = 500,
+    Callback = function(v) Vars.WorldESP.Items.Range = v end
+})
+
+WorldItemsSection:Dropdown({
+    Name = "Item Filter",
+    Items = {"ALL ITEMS", "Wood", "Log", "Stone", "Iron", "Gold", "Adurite", "Coin", "Essence", "Magnetite", "Bloodfruit", "Bluefruit", "Lemon", "Strawberry", "Crystal Chunk", "Leaves", "Hide", "Steel", "Pink Diamond", "Emerald", "Void Shard", "Jelly", "Ice Cube", "Coal"},
+    Multi = true,
+    Callback = function(Value)
+        Vars.WorldESP.Items.Filter = {}
+        Vars.WorldESP.Items.All = false
+        if type(Value) == "table" then
+            for _, n in ipairs(Value) do
+                if n == "ALL ITEMS" then 
+                    Vars.WorldESP.Items.All = true 
+                else 
+                    Vars.WorldESP.Items.Filter[n] = true 
+                end
+            end
+        end
+    end
+})
+
+local CrittersSection = ESPPage:Section({Name = "Critters ESP", Side = 2})
+
+CrittersSection:Toggle({
+    Name = "Enabled",
+    Default = false,
+    Callback = function(v) 
+        Vars.WorldESP.Critters.Enabled = v 
+        if not v then
+            local critters = workspace:FindFirstChild("Critters")
+            if critters then
+                for _, crit in ipairs(critters:GetChildren()) do
+                    local esp = crit:FindFirstChild("NevoxESP")
+                    if esp then esp:Destroy() end
+                end
+            end
+        end
+    end
+})
+
+CrittersSection:Slider({
+    Name = "Range",
+    Min = 100,
+    Max = 5000,
+    Default = 1000,
+    Callback = function(v) Vars.WorldESP.Critters.Range = v end
+})
+
+CrittersSection:Dropdown({
+    Name = "Critter Filter",
+    Items = {"ALL CRITTERS", "Ants", "Goober", "Shelly", "Bird"},
+    Multi = true,
+    Callback = function(Value)
+        Vars.WorldESP.Critters.Filter = {}
+        Vars.WorldESP.Critters.All = false
+        if type(Value) == "table" then
+            for _, n in ipairs(Value) do
+                if n == "ALL CRITTERS" then 
+                    Vars.WorldESP.Critters.All = true 
+                else 
+                    Vars.WorldESP.Critters.Filter[n] = true 
+                end
+            end
+        end
+    end
+})
+
+local ResourcesSection = ESPPage:Section({Name = "Resources ESP", Side = 2})
+
+ResourcesSection:Toggle({
+    Name = "Enabled",
+    Default = false,
+    Callback = function(v) 
+        Vars.WorldESP.Resources.Enabled = v 
+        if not v then
+            local resources = workspace:FindFirstChild("Resources")
+            if resources then
+                for _, node in ipairs(resources:GetChildren()) do
+                    local esp = node:FindFirstChild("NevoxESP")
+                    if esp then esp:Destroy() end
+                end
+            end
+        end
+    end
+})
+
+ResourcesSection:Slider({
+    Name = "Range",
+    Min = 100,
+    Max = 5000,
+    Default = 2500,
+    Callback = function(v) Vars.WorldESP.Resources.Range = v end
+})
+
+ResourcesSection:Dropdown({
+    Name = "Node Filter",
+    Items = {"ALL NODES", "GOD NODES", "Stone Node", "Coal Node", "Iron Node", "Gold Node", "Adurite Node", "Crystal Lode"},
+    Multi = true,
+    Callback = function(Value)
+        Vars.WorldESP.Resources.Filter = {}
+        Vars.WorldESP.Resources.All = false
+        Vars.WorldESP.Resources.Gods = false
+        if type(Value) == "table" then
+            for _, n in ipairs(Value) do
+                if n == "ALL NODES" then 
+                    Vars.WorldESP.Resources.All = true 
+                elseif n == "GOD NODES" then 
+                    Vars.WorldESP.Resources.Gods = true
+                else 
+                    Vars.WorldESP.Resources.Filter[n] = true 
+                end
+            end
+        end
+    end
+})
+
+local MeteorESPSection = ESPPage:Section({Name = "Meteor ESP", Side = 2})
+
+MeteorESPSection:Toggle({
+    Name = "Enable Meteor ESP",
+    Default = false,
+    Callback = function(v)
+        Vars.MeteorESP.Enabled = v
+        if not v then
+            for _, obj in pairs(workspace:GetChildren()) do
+                if obj.Name == "Meteor Core" or obj.Name == "Crystal Meteor Core" then
+                    local esp = obj:FindFirstChild("MeteorESP")
+                    if esp then esp:Destroy() end
+                end
+            end
+        end
+    end
+})
+
+MeteorESPSection:Dropdown({
+    Name = "Type Filter",
+    Items = {"All", "Crystal", "Magnetite"},
+    Default = "All",
+    Callback = function(v)
+        Vars.MeteorESP.Type = v
+    end
+})
+
+MeteorESPSection:Slider({
+    Name = "Max Distance",
+    Min = 500,
+    Max = 5000,
+    Default = 5000,
+    Decimals = 1,
+    Suffix = " studs",
+    Callback = function(v)
+        Vars.MeteorESP.MaxDistance = v
+    end
+})
+
+-- =============================================
+-- TWEEN PAGE SECTIONS
+-- =============================================
+-- Analytics Section
+local StatSec = TweenPage:Section({Name = "Analytics", Side = 2})
+local LblCycle = StatSec:Label("Cycle: 0.00s")
+local LblRubberbands = StatSec:Label("Rubberbands: 0")
+local LblStatus = StatSec:Label("Status: Ready")
+local LblPointsCount = StatSec:Label("Points: 0")
+
+-- Main Control Section
+local ExecSec = TweenPage:Section({Name = "Main Control", Side = 1})
+
+ExecSec:Toggle({
+    Name = "Start System",
+    Default = false,
+    Callback = function(v)
+        TweenVars.Running = v
+        if v then
+            LblStatus:SetText("Status: Running")
+            
+            task.spawn(function()
+                MainLoop()
+                TweenVars.Running = false
+                Movement:Cleanup()
+                LblStatus:SetText("Status: Stopped")
+            end)
+        else
+            LblStatus:SetText("Status: Stopped")
+            Movement:Cleanup()
+        end
+    end
+})
+
+ExecSec:Toggle({
+    Name = "Show Visuals",
+    Default = false,
+    Callback = function(v)
+        TweenVars.VisualsEnabled = v
+        VisualsPath:Refresh()
+    end
+})
+
+ExecSec:Slider({
+    Name = "Movement Speed",
+    Min = 10,
+    Max = 25,
+    Default = 25,
+    Callback = function(v)
+        TweenVars.GlobalSpeed = v
+        SavePathConfig()
+    end
+})
+
+-- Point Management Section
+local EditSec = TweenPage:Section({Name = "Point Management", Side = 1})
+
+local PointDropdown = EditSec:Dropdown({
+    Name = "Select Point",
+    Items = UpdatePointsDropdown(),
+    Callback = function(v)
+        if v and v ~= "No Points" then
+            local num = string.match(v, "Point (%d+)")
+            if num then
+                TweenVars.SelectedIndex = tonumber(num)
+                VisualsPath:Refresh()
+            end
+        end
+    end
+})
+
+EditSec:Button({
+    Name = "Add Current Position",
+    Callback = function()
+        if root then
+            table.insert(TweenVars.Points, {
+                pos = root.Position,
+                actions = {}
+            })
+            PointDropdown:Refresh(UpdatePointsDropdown())
+            VisualsPath:Refresh()
+            SavePathConfig()
+        end
+    end
+})
+
+EditSec:Button({
+    Name = "Remove Selected Point",
+    Callback = function()
+        if TweenVars.Points[TweenVars.SelectedIndex] then
+            table.remove(TweenVars.Points, TweenVars.SelectedIndex)
+            if TweenVars.SelectedIndex > #TweenVars.Points then
+                TweenVars.SelectedIndex = #TweenVars.Points
+            end
+            if TweenVars.SelectedIndex == 0 then TweenVars.SelectedIndex = 1 end
+            PointDropdown:Refresh(UpdatePointsDropdown())
+            VisualsPath:Refresh()
+            SavePathConfig()
+        end
+    end
+})
+
+EditSec:Button({
+    Name = "Clear All Points",
+    Callback = function()
+        TweenVars.Points = {}
+        TweenVars.SelectedIndex = 1
+        TweenVars.CurrentPoint = 0
+        TweenVars.VerifiedPoints = {}
+        PointDropdown:Refresh(UpdatePointsDropdown())
+        VisualsPath:Clear()
+        SavePathConfig()
+    end
+})
+
+EditSec:Button({
+    Name = "Add Wait Action",
+    Callback = function()
+        if TweenVars.Points[TweenVars.SelectedIndex] then
+            if not TweenVars.Points[TweenVars.SelectedIndex].actions then
+                TweenVars.Points[TweenVars.SelectedIndex].actions = {}
+            end
+            table.insert(TweenVars.Points[TweenVars.SelectedIndex].actions, {
+                type = "Wait",
+                duration = TweenVars.WaitDuration
+            })
+            PointDropdown:Refresh(UpdatePointsDropdown())
+            VisualsPath:Refresh()
+            SavePathConfig()
+        end
+    end
+})
+
+EditSec:Button({
+    Name = "Clear Point Actions",
+    Callback = function()
+        if TweenVars.Points[TweenVars.SelectedIndex] then
+            TweenVars.Points[TweenVars.SelectedIndex].actions = {}
+            PointDropdown:Refresh(UpdatePointsDropdown())
+            VisualsPath:Refresh()
+            SavePathConfig()
+        end
+    end
+})
+
+EditSec:Button({
+    Name = "Update Point Position",
+    Callback = function()
+        if TweenVars.Points[TweenVars.SelectedIndex] and root then
+            TweenVars.Points[TweenVars.SelectedIndex].pos = root.Position
+            VisualsPath:Refresh()
+            SavePathConfig()
+        end
+    end
+})
+
+-- Settings Section
+local SetSec = TweenPage:Section({Name = "Settings", Side = 2})
+
+SetSec:Slider({
+    Name = "Wait Duration",
+    Min = 1,
+    Max = 30,
+    Default = 2,
+    Callback = function(v)
+        TweenVars.WaitDuration = v
+        SavePathConfig()
+    end
+})
+
+-- Update loop for UI
+task.spawn(function()
+    while true do
+        task.wait(0.5)
+        
+        pcall(function()
+            LblRubberbands:SetText("Rubberbands: " .. TweenVars.RubberbandCount)
+            LblCycle:SetText("Cycle: " .. string.format("%.2fs", TweenVars.ActualCycle))
+            LblPointsCount:SetText("Points: " .. #TweenVars.Points)
+            
+            if TweenVars.Running then
+                local statusText = "Status: Running"
+                if TweenVars.CurrentPoint > 0 then
+                    statusText = statusText .. " (" .. TweenVars.CurrentPoint .. "/" .. #TweenVars.Points .. ")"
+                end
+                LblStatus:SetText(statusText)
+            end
+        end)
+    end
+end)
+
+-- =============================================
+-- MAIN LOOPS (UPDATED WITHOUT COOLDOWNS)
+-- =============================================
+
+-- Bloodfruit Tracker Loop
+task.spawn(function()
+    while true do
+        task.wait(2)
+        if Vars.logToggle and Vars.webhookUrl ~= "" then
+            local current = getBloodfruitCount()
+            local diff = math.abs(current - Vars.lastSentCount)
+            
+            if diff >= 1000 then
+                sendBloodLog(Vars.webhookUrl, current, "NORMAL")
+                Vars.lastSentCount = current
+            elseif current <= 5000 and (tick() % 300 < 2) then
+                sendBloodLog(Vars.webhookUrl, current, "LOW")
+            end
+        end
+    end
+end)
+
+-- OPTIMIZED: Main Farming & Pickup Loop
+task.spawn(function()
+    while true do
+        local now = tick()
+        
+        -- Update cache periodically
+        updateCache()
+        
+        -- Auto Pickup
+        if Vars.autoPickupEnabled then
+            optimizedPickup()
+        end
+        
+        -- Resource Aura
+        if Vars.resourceAuraEnabled then
+            local resources = scanResources(Vars.resourceRange)
+            local mounds = scanMounds(Vars.resourceRange)
+            
+            local allTargets = {}
+            for _, res in ipairs(resources) do
+                table.insert(allTargets, res.eid)
+            end
+            for _, mound in ipairs(mounds) do
+                table.insert(allTargets, mound.eid)
+            end
+            
+            if #allTargets > 0 then
+                swingTool(allTargets)
+            end
+        end
+        
+        -- Auto Heal/Eat
+        if Vars.autoHealEnabled then
+            local hp = getHealth()
+            if hp < Vars.autoHealThreshold then
+                local item = getInventoryItem(Vars.autoHealFruit)
+                if item then
+                    for i = 1, 3 do
+                        useBagItem(item.LayoutOrder)
+                    end
+                end
+            end
+        end
+        
+        if Vars.autoEatEnabled then
+            local hunger = getHunger()
+            if hunger < Vars.autoEatThreshold then
+                local item = getInventoryItem(Vars.autoEatFruit)
+                if item then
+                    for i = 1, 2 do
+                        useBagItem(item.LayoutOrder)
+                    end
+                end
+            end
+        end
+        
+        -- Auto Buy (Misc 2)
+        if Misc2Vars.autoBuyEnabled then
+            purchaseItem()
+        end
+
+        -- Auto Craft (Misc 2)
+        if Misc2Vars.autoCraftEnabled then
+            craftItem()
+        end
+        
+        task.wait(0.05) -- Main loop delay
+    end
+end)
+
+-- Auto Coin Press Loop (Misc 2)
+task.spawn(function()
+    while true do
+        if Misc2Vars.autoCoinPressEnabled then
+            useCoinPress()
+        end
+        task.wait(0.001)
+    end
+end)
+
+-- Gold Farm Loop
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if Vars.goldFarmEnabled then
+            for _, pos in ipairs(Vars.goldFarmPoints) do
+                if not Vars.goldFarmEnabled then break end
+                
+                local reached = smartPathfindToPosition(pos, Vars.goldTweenSpeed)
+                if not reached then
+                    continue
+                end
+                
+                local isMiningAtPoint = true
+                local startTime = tick()
+                
+                while isMiningAtPoint and Vars.goldFarmEnabled and (tick() - startTime < 20) do
+                    local foundTarget = false
+                    updateCache()
+                    local resources = cache.ResourcesFolder
+                    
+                    if resources then
+                        local targets = {}
+                        for _, v in pairs(resources:GetChildren()) do
+                            if not Vars.goldFarmEnabled then break end
+                            
+                            local name = v.Name:lower()
+                            local isValid = name:find("gold") or name:find("ice")
+                            
+                            if isValid then
+                                local nodePos = v:GetPivot().Position
+                                if (nodePos - pos).Magnitude < 25 then
+                                    foundTarget = true
+                                    local eid = v:GetAttribute("EntityID")
+                                    if eid then
+                                        table.insert(targets, eid)
+                                    end
+                                end
+                            end
+                        end
+                        
+                        if #targets > 0 then
+                            swingTool(targets)
+                        end
+                    end
+                    
+                    pickupRawGold()
+
+                    if not foundTarget then
+                        isMiningAtPoint = false
+                    end
+                    task.wait(0.3)
+                end
+                if not Vars.goldFarmEnabled then break end
+            end
+        end
+    end
+end)
+
+-- Crystal Farm Loop
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        if Vars.crystalFarmEnabled then
+            for _, crystalPoint in ipairs(Vars.crystalFarmPoints) do
+                if not Vars.crystalFarmEnabled then break end
+                
+                local reached = smartPathfindToPosition(crystalPoint, Vars.crystalTweenSpeed)
+                if not reached then
+                    continue
+                end
+                
+                local crystalsMined = 0
+                local maxCrystalsToMine = 2
+                
+                while crystalsMined < maxCrystalsToMine and Vars.crystalFarmEnabled do
+                    local crystalLodes = findCrystalLodesInRange(30)
+                    
+                    if #crystalLodes > 0 then
+                        table.sort(crystalLodes, function(a, b) return a.dist < b.dist end)
+                        
+                        for _, lode in ipairs(crystalLodes) do
+                            if not Vars.crystalFarmEnabled or crystalsMined >= maxCrystalsToMine then break end
+                            
+                            local lodeReached = smartPathfindToPosition(lode.pos, Vars.crystalTweenSpeed)
+                            if not lodeReached then
+                                break
+                            end
+                            
+                            local eid = lode.eid
+                            local obj = lode.obj
+                            local miningStart = tick()
+                            
+                            while obj.Parent and Vars.crystalFarmEnabled and (tick() - miningStart < 8) do
+                                swingTool({eid})
+                                pickupCrystalChunks()
+                                task.wait(0.3)
+                                
+                                if not obj.Parent or (lode.pos - root.Position).Magnitude > 25 then
+                                    break
+                                end
+                            end
+                            
+                            crystalsMined = crystalsMined + 1
+                            task.wait(0.3)
+                        end
+                    else
+                        break
+                    end
+                    pickupCrystalChunks()
+                end
+                if not Vars.crystalFarmEnabled then break end
+            end
+        end
+    end
+end)
+
+-- Queen Ant Loop
+task.spawn(function()
+    while true do
+        task.wait(0.1)
+        
+        if Vars.queenAntEnabled then
+            local queen = findQueenAnt()
+            if queen then
+                swingTool({queen.entityid})
+            end
+        end
+        
+        if Vars.queenServantEnabled then
+            local servants = findQueenServants()
+            if #servants > 0 then
+                local eids = {}
+                for _, servant in ipairs(servants) do
+                    table.insert(eids, servant.entityid)
+                end
+                swingTool(eids)
+            end
+        end
+    end
+end)
+
+-- OPTIMIZED: Critter, Deployable, and Rubble Aura Loop
+task.spawn(function()
+    while true do
+        task.wait(0.2)
+        
+        local targets = {}
+        
+        if Vars.critterAuraEnabled then
+            local critters = scanCritters(Vars.critterRange)
+            for _, critter in ipairs(critters) do
+                table.insert(targets, critter.eid)
+            end
+        end
+        
+        if Vars.deployableAuraEnabled then
+            updateCache()
+            local deployables = cache.DeployablesFolder
+            if deployables then
+                for _, deployable in ipairs(deployables:GetChildren()) do
+                    if deployable:IsA("Model") then
+                        local entityId = deployable:GetAttribute("EntityID")
+                        local part = deployable.PrimaryPart or deployable:FindFirstChildWhichIsA("BasePart")
+                        if entityId and part then
+                            local dist = (part.Position - root.Position).Magnitude
+                            if dist <= Vars.deployableRange then
+                                table.insert(targets, entityId)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        
+        if Vars.rubbleAuraEnabled then
+            updateCache()
+            local rubble = cache.RubbleFolder
+            if rubble then
+                for _, rub in ipairs(rubble:GetChildren()) do
+                    if rub:IsA("Model") then
+                        local entityId = rub:GetAttribute("EntityID")
+                        local part = rub.PrimaryPart or rub:FindFirstChildWhichIsA("BasePart")
+                        if entityId and part then
+                            local dist = (part.Position - root.Position).Magnitude
+                            if dist <= Vars.rubbleRange then
+                                table.insert(targets, entityId)
+                            end
+                        end
+                    end
+                end
+            end
+        end
+        
+        if #targets > 0 then
+            swingTool(targets)
+        end
+    end
+end)
+
+-- Chest Dragging Loop
+task.spawn(function()
+    while true do
+        task.wait(0.3)
+        autoStoreToChests()
+    end
+end)
+
+-- Chest Lid Auto-Remove Loop
+task.spawn(function()
+    local deployables = workspace:WaitForChild("Deployables")
+    if deployables then
+        deployables.ChildAdded:Connect(function(child)
+            if Vars.removeLids then
+                task.wait(0.5)
+                if child:IsA("Model") and child.Name:lower():find("chest") then
+                    local lid = child:FindFirstChild("Door") or child:FindFirstChild("Lid")
+                    if lid then
+                        Vars.lidStorage[lid] = child
+                        lid.Parent = nil
+                    end
+                end
+            end
+        end)
+    end
+end)
+
+-- OPTIMIZED: Auto Plant Loop
+task.spawn(function()
+    while true do
+        if Vars.plantToggle then
+            local itemID = fruitToItemId[Vars.selectedFruit] or 94
+            local plantboxes = getPlantBoxes(Vars.plantRange)
+            table.sort(plantboxes, function(a, b) return a.dist < b.dist end)
+
+            for _, box in ipairs(plantboxes) do
+                if not box.deployable:FindFirstChild("Seed") then
+                    interactStructure({entityID = box.entityid, itemID = itemID})
+                end
+            end
+        end
+        task.wait(0.2)
+    end
+end)
+
+-- OPTIMIZED: Auto Harvest Loop
+task.spawn(function()
+    while true do
+        if Vars.harvestToggle then
+            local bushes = getBushes(Vars.harvestRange, Vars.selectedFruit)
+            table.sort(bushes, function(a, b) return a.dist < b.dist end)
+            for _, bush in ipairs(bushes) do
+                pickupItem(bush.entityid)
+            end
+        end
+        task.wait(0.15)
+    end
+end)
+
+-- Tween to Plant Box Loop
+task.spawn(function()
+    while true do
+        if Vars.tweenPlantBoxEnabled then
+            local plantboxes = getPlantBoxes(Vars.tweenRange)
+            table.sort(plantboxes, function(a, b) return a.dist < b.dist end)
+
+            for _, box in ipairs(plantboxes) do
+                if not box.deployable:FindFirstChild("Seed") then
+                    smartTween(box.deployable.PrimaryPart.Position, 5)
+                    break
+                end
+            end
+        end
+        task.wait(0.1)
+    end
+end)
+
+-- Tween to Bush Loop
+task.spawn(function()
+    while true do
+        if Vars.tweenBushEnabled then
+            local bushes = getBushes(Vars.tweenRange, Vars.selectedFruit)
+            table.sort(bushes, function(a, b) return a.dist < b.dist end)
+
+            if #bushes > 0 then
+                for _, bush in ipairs(bushes) do
+                    smartTween(bush.model.PrimaryPart.Position, 5)
+                    break
+                end
+            else
+                local plantboxes = getPlantBoxes(Vars.tweenRange)
+                table.sort(plantboxes, function(a, b) return a.dist < b.dist end)
+
+                for _, box in ipairs(plantboxes) do
+                    if not box.deployable:FindFirstChild("Seed") then
+                        smartTween(box.deployable.PrimaryPart.Position, 5)
+                        break
+                    end
+                end
+            end
+        end
+        task.wait(0.1)
+    end
+end)
+
+-- Kill Aura Loop
+task.spawn(function()
+    while true do
+        if Vars.killAuraEnabled then
+            local targets = {}
+            for _, p in pairs(game.Players:GetPlayers()) do
+                if p ~= plr then
+                    local folder = workspace.Players:FindFirstChild(p.Name)
+                    if folder then
+                        local eid = folder:GetAttribute("EntityID")
+                        local hrp = folder:FindFirstChild("HumanoidRootPart")
+                        if eid and hrp then
+                            local dist = (hrp.Position - root.Position).Magnitude
+                            if dist <= Vars.killAuraRange then
+                                table.insert(targets, {eid = eid, dist = dist})
+                            end
+                        end
+                    end
+                end
+            end
+            
+            if #targets > 0 then
+                table.sort(targets, function(a,b) return a.dist < b.dist end)
+                local selected = {}
+                for i = 1, #targets do
+                    table.insert(selected, targets[i].eid)
+                end
+                swingTool(selected)
+            end
+        end
+        task.wait(0.1)
+    end
+end)
+
+-- Auto Hut Loop
+task.spawn(function()
+    while true do
+        task.wait(0.3)
+        if Vars.hutToggle and plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") then
+            for _, v in ipairs(players:GetPlayers()) do
+                if v ~= plr and v.Character and v.Character:FindFirstChild("HumanoidRootPart") then
+                    if IsEnemy(v) then
+                        local eRoot = v.Character.HumanoidRootPart
+                        local dist = (eRoot.Position - plr.Character.HumanoidRootPart.Position).Magnitude
+                        
+                        if dist < 50 then
+                            local p = eRoot.Position
+                            local radius = 9
+                            
+                            for i = 1, 8 do
+                                if not Vars.hutToggle then break end
+                                
+                                local angle = math.rad(i * 45)
+                                local xOffset = math.cos(angle) * radius
+                                local zOffset = math.sin(angle) * radius
+                                
+                                local velocity = eRoot.Velocity * 0.2
+                                local finalPos = p + Vector3.new(xOffset, -2.5, zOffset) + velocity
+                                
+                                placeStructure("Big Ol' Hut", finalPos)
+                            end
+                            task.wait(1.8)
+                        end
+                    end
+                end
+            end
+        end
+    end
+end)
+
+-- Plant Box & Campfire Loop
+RunService.Heartbeat:Connect(function()
+    local char = plr.Character
+    local root = char and char:FindFirstChild("HumanoidRootPart")
+    if not root then return end
+
+    if Vars.plantBoxToggle then
+        local rot = (tick() * 500) % 360
+        placeStructure("Plant Box", root.Position + Vector3.new(0, -3.5, 0), rot)
+    end
+    
+    if Vars.campfireToggle then
+        placeCampfireAtPlayer()
+    end
+end)
+
+-- Auto Drop Loop
+task.spawn(function()
+    while true do
+        if Vars.autoDropEnabled then
+            for i = 1, 10 do
+                dropItemByName(Vars.dropItem)
+            end
+        end
+        
+        if Vars.autoDropCustomEnabled then
+            for i = 1, 10 do
+                dropItemByName(Vars.customDropItem)
+            end
+        end
+        task.wait(0.05)
+    end
+end)
+
+-- ESP Update Loop (Optimized)
+task.spawn(function()
+    while RunService.Heartbeat:Wait() do
+        local now = tick()
+        if not root then continue end
+
+        -- Update ESP less frequently for performance
+        if Vars.MeteorESP.Enabled and now - Vars.lastESPUpdate > 0.5 then
+            for _, meteor in ipairs(workspace:GetChildren()) do
+                if meteor.Name == "Meteor Core" or meteor.Name == "Crystal Meteor Core" then
+                    local d = (meteor:GetPivot().Position - root.Position).Magnitude
+                    local matches = Vars.MeteorESP.Type == "All" or 
+                                   (Vars.MeteorESP.Type == "Magnetite" and meteor.Name == "Meteor Core") or 
+                                   (Vars.MeteorESP.Type == "Crystal" and meteor.Name == "Crystal Meteor Core")
+                    
+                    if matches and d <= Vars.MeteorESP.MaxDistance then
+                        local esp = meteor:FindFirstChild("MeteorESP")
+                        if not esp then
+                            esp = Instance.new("BillboardGui")
+                            esp.Name = "MeteorESP"
+                            esp.AlwaysOnTop = true
+                            esp.Size = UDim2.new(0, 200, 0, 50)
+                            esp.ExtentsOffset = Vector3.new(0, 5, 0)
+                            esp.Parent = meteor
+                            
+                            local label = Instance.new("TextLabel", esp)
+                            label.BackgroundTransparency = 1
+                            label.Size = UDim2.new(1, 0, 1, 0)
+                            label.Font = Enum.Font.GothamBold
+                            label.TextSize = 18
+                            label.TextStrokeTransparency = 0
+                            label.TextXAlignment = Enum.TextXAlignment.Center
+                            label.TextYAlignment = Enum.TextYAlignment.Center
+                        end
+                        
+                        local col = meteor.Name == "Crystal Meteor Core" and Color3.fromRGB(0, 255, 255) or Color3.fromRGB(255, 50, 50)
+                        esp.TextLabel.TextColor3 = col
+                        esp.TextLabel.Text = meteor.Name .. "\n[" .. math.floor(d) .. "]"
+                        esp.Enabled = true
+                        esp.Adornee = meteor.PrimaryPart or meteor:FindFirstChildWhichIsA("BasePart")
+                    else
+                        local esp = meteor:FindFirstChild("MeteorESP")
+                        if esp then esp.Enabled = false end
+                    end
+                end
+            end
+            Vars.lastESPUpdate = now
+        end
+
+        -- World ESP updates
+        if Vars.WorldESP.Items.Enabled then
+            local items = cache.ItemsFolder
+            if items then
+                for _, item in ipairs(items:GetChildren()) do
+                    local d = (item:GetPivot().Position - root.Position).Magnitude
+                    local active = d <= Vars.WorldESP.Items.Range and (Vars.WorldESP.Items.All or Vars.WorldESP.Items.Filter[item.Name])
+                    ApplyESP(item, item.Name, Color3.fromRGB(255, 255, 255), active, false)
+                end
+            end
+        end
+    end
+end)
+
+-- Tween Auto-Save
+task.spawn(function()
+    while true do
+        task.wait(30)
+        if #TweenVars.Points > 0 then
+            SavePathConfig()
+        end
+    end
+end)
+
+-- =============================================
+-- EVENT HANDLERS
+-- =============================================
+task.spawn(function()
+    local dep = workspace:WaitForChild("Deployables")
+    dep.ChildAdded:Connect(function(child)
+        task.wait(0.5)
+        if child:IsA("Model") then
+            if child.Name:find("Hut") and Vars.hutToggle then
+                local d = child:FindFirstChild("Door")
+                if d then 
+                    Vars.hiddenDoors[d] = child
+                    d.Parent = nil 
+                end
+            elseif child.Name:find("Gate") and Vars.gateToggleEnabled then
+                local d = child:FindFirstChild("Door")
+                if d then 
+                    Vars.removedGateDoors[d] = child
+                    d.Parent = nil 
+                end
+            end
+        end
+    end)
+end)
+
+plr.CharacterAdded:Connect(function(new)
+    char = new
+    root = new:WaitForChild("HumanoidRootPart")
+    hum = new:WaitForChild("Humanoid")
+    
+    Vars.originalValues = {
+        WalkSpeed = hum.WalkSpeed,
+        JumpPower = hum.JumpPower,
+        HipHeight = hum.HipHeight,
+        MaxSlopeAngle = hum.MaxSlopeAngle
+    }
+    
+    Vars.canDoubleJump = false
+    Vars.hasDoubleJumped = false
+    
+    if wsToggle:Get() then updateWalkspeed(true) end
+    if jpToggle:Get() then updateJumpPower(true) end
+    if hhToggle:Get() then updateHipHeight(true) end
+    
+    Movement:Cleanup()
+end)
+
+game.Players.PlayerAdded:Connect(function(p)
+    if p ~= plr and Vars.espEnabled then
+        esp:create_object(p)
+    end
+end)
+
+game.Players.PlayerRemoving:Connect(function(p)
+    esp:remove_object(p)
+end)
+
+plr.Idled:Connect(function()
+    VirtualUser:CaptureController()
+    VirtualUser:ClickButton2(Vector2.new())
+end)
+
+-- Auto-save when GUI closes
+game:GetService("Players").LocalPlayer.PlayerGui.ChildRemoved:Connect(function(child)
+    if child.Name == "NevoxUI" then
+        SavePathConfig()
+    end
+end)
+
+-- Auto-cleanup
+game:GetService("Players").LocalPlayer.CharacterRemoving:Connect(function()
+    Movement:Cleanup()
+    VisualsPath:Clear()
+    
+    TweenVars.Running = false
+    TweenVars.IsMoving = false
+    TweenVars.CurrentPoint = 0
+end)
+
+-- Initialize
+VisualsPath:Refresh()
+Window:Init()
